@@ -171,13 +171,19 @@ export function ChatView() {
               )}
               {noProviders && (
                 <p className="mt-2 text-sm text-fg-soft">
-                  先添加一个服务商：填入 Base URL 和 API Key 就能开始。
+                  {isWeb
+                    ? '有兑换码可以直接输入使用，也可以添加自己的服务商（填入 Base URL 和 API Key）。'
+                    : '先添加一个服务商：填入 Base URL 和 API Key 就能开始。'}
                 </p>
               )}
             </div>
             {noProviders ? (
-              <div className="flex justify-center">
-                <Button variant="primary" onClick={() => setView('settings')}>
+              <div className="flex justify-center gap-3">
+                {isWeb && <RedeemButton cta />}
+                <Button
+                  variant={isWeb ? 'secondary' : 'primary'}
+                  onClick={() => setView('settings')}
+                >
                   添加服务商
                 </Button>
               </div>

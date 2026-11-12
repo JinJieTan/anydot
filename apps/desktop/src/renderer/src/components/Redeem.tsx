@@ -14,6 +14,8 @@ import { Button, Input, Modal } from './ui'
 const LLM_URL = (import.meta.env.VITE_DEFAULT_LLM_URL as string | undefined) ?? DEFAULT_PROVIDER_URL
 const REDEEM_URL = LLM_URL.replace(/\/v1\/?$/, '/redeem')
 const STORE_KEY = 'anydot.redeemCode'
+/** Tells every redeem button on the page that the code changed. */
+const CHANGED = 'anydot:redeem'
 
 interface Status {
   code: string
@@ -37,6 +39,7 @@ const writeCode = (code: string | null) => {
   } catch {
     // Private mode: the code still works as the provider key, only the badge forgets it.
   }
+  window.dispatchEvent(new Event(CHANGED))
 }
 
 const dash = (c: string) => c.replace(/(.{4})(?=.)/g, '$1-')
@@ -76,8 +79,20 @@ async function applyKey(apiKey: string) {
   await Promise.all([app.loadProviders(), app.loadModels()])
 }
 
-/** The web app's "兑换码" button: redeem a code for the default provider and see what's left. */
-export function RedeemButton({ className }: { className?: string }) {
+/**
+ * A redeemed code lives in this browser's localStorage; the provider holding
+ * it can go missing (deleted, site data partly cleared). Put it back.
+ */
+async function ensureProvider(code: string) {
+  const providers = await invoke('providers.list')
+  if (!providers.some((x) => x.baseUrl.replace(/\/+$/, '') === LLM_URL)) await applyKey(code)
+}
+
+/**
+ * The web app's "兑换码" button: redeem a code for the default provider and
+ * see what's left. `cta` is the large variant for the no-provider screen.
+ */
+export function RedeemButton({ className, cta }: { className?: string; cta?: boolean }) {
   const [status, setStatus] = useState<Status | null>(null)
   const [open, setOpen] = useState(false)
 
@@ -85,17 +100,50 @@ export function RedeemButton({ className }: { className?: string }) {
     const code = readCode()
     if (!code) return
     // Keep showing the last known state when the check fails.
-    await check(code).then(setStatus, () => undefined)
+    return check(code).then(
+      (s) => {
+        setStatus(s)
+        return s
+      },
+      () => null,
+    )
   }, [])
 
   useEffect(() => {
-    void refresh()
-    return api.on('chat', (e) => {
+    if (cta) return
+    void refresh().then((s) => {
+      if (s?.enabled && s.remaining > 0) void ensureProvider(s.code).catch(() => undefined)
+    })
+    const onChanged = () => (readCode() ? void refresh() : setStatus(null))
+    window.addEventListener(CHANGED, onChanged)
+    const off = api.on('chat', (e) => {
       if (e.type === 'done') void refresh()
     })
-  }, [refresh])
+    return () => {
+      window.removeEventListener(CHANGED, onChanged)
+      off()
+    }
+  }, [refresh, cta])
 
   const low = status && (!status.enabled || status.remaining <= 0)
+  const dialog = open && (
+    <RedeemDialog
+      status={status}
+      onClose={() => setOpen(false)}
+      onChange={setStatus}
+      refresh={refresh}
+    />
+  )
+  if (cta)
+    return (
+      <>
+        <Button variant="primary" className={className} onClick={() => setOpen(true)}>
+          <Ticket className="size-4" />
+          输入兑换码
+        </Button>
+        {dialog}
+      </>
+    )
   return (
     <>
       <button
@@ -111,14 +159,7 @@ export function RedeemButton({ className }: { className?: string }) {
         <Ticket className="size-3.5" />
         {status ? (status.enabled ? `剩 ${short(status.remaining)}` : '已停用') : '兑换码'}
       </button>
-      {open && (
-        <RedeemDialog
-          status={status}
-          onClose={() => setOpen(false)}
-          onChange={setStatus}
-          refresh={refresh}
-        />
-      )}
+      {dialog}
     </>
   )
 }
@@ -133,7 +174,7 @@ function RedeemDialog({
   status: Status | null
   onClose: () => void
   onChange: (s: Status | null) => void
-  refresh: () => Promise<void>
+  refresh: () => Promise<unknown>
 }) {
   const [code, setCode] = useState('')
   const [busy, setBusy] = useState(false)
@@ -155,7 +196,7 @@ function RedeemDialog({
       await applyKey(s.code)
       writeCode(s.code)
       onChange(s)
-      setCode('')
+      onClose()
     } catch (err) {
       setError((err as Error).message)
     } finally {
