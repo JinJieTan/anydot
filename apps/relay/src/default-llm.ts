@@ -3,6 +3,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import { join } from 'node:path'
 import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
+import { RedeemCodes, UsageMeter, type RedeemCode } from './redeem-codes'
 import { capOutputTokens, estimateInputTokens } from './token-limits'
 
 /**
@@ -27,6 +28,8 @@ export interface DefaultLlmConfig {
   maxInputTokens: number
   /** Output tokens per chat request, thinking included; enforced by rewriting the request. */
   maxOutputTokens: number
+  /** Only users who redeemed a code may generate; otherwise anyone may, within the per-IP limits. */
+  requireCode: boolean
 }
 
 export interface DefaultLlmState extends Omit<DefaultLlmConfig, 'apiKey'> {
@@ -45,6 +48,7 @@ const DEFAULTS: DefaultLlmConfig = {
   allowDesktop: false,
   maxInputTokens: 110_000,
   maxOutputTokens: 15_000,
+  requireCode: false,
 }
 
 /** Paths under /v1 the web app uses; anything else is refused. */
@@ -66,6 +70,10 @@ const PASS_RESPONSE = ['content-type', 'content-disposition', 'retry-after']
 const MAX_BODY = 30 * 1024 * 1024
 /** Polling (GET /videos/{id}, /models) per IP per minute; not counted against perDay. */
 const GET_PER_MINUTE = 120
+/** The key the app stores for the default provider until a code is redeemed. */
+const PLACEHOLDER_KEY = 'anydot-default'
+/** Wrong codes per IP per 10 minutes before /llm/redeem stops answering. */
+const REDEEM_FAILURES = 20
 
 export function normalizeLlmBaseUrl(input: string): string {
   const url = new URL(input.trim())
@@ -87,6 +95,8 @@ export class DefaultLlm {
   private minute = new Map<string, number[]>()
   private getMinute = new Map<string, number[]>()
   private day = { date: localDay(), perIp: new Map<string, number>(), requests: 0, rejected: 0 }
+  private redeemFailures = new Map<string, number[]>()
+  readonly codes: RedeemCodes
 
   constructor(
     dataDir: string,
@@ -103,6 +113,7 @@ export class DefaultLlm {
       ? (JSON.parse(readFileSync(this.file, 'utf8')) as Partial<DefaultLlmConfig>)
       : {}
     this.config = { ...DEFAULTS, ...saved }
+    this.codes = new RedeemCodes(dataDir)
   }
 
   state(): DefaultLlmState {
@@ -149,6 +160,7 @@ export class DefaultLlm {
     }
     if (patch.enabled !== undefined) next.enabled = !!patch.enabled
     if (patch.allowDesktop !== undefined) next.allowDesktop = !!patch.allowDesktop
+    if (patch.requireCode !== undefined) next.requireCode = !!patch.requireCode
     if (next.enabled && (!next.baseUrl || !next.apiKey))
       throw new Error('启用前请先填写服务商地址和 Key')
     this.config = next
@@ -185,14 +197,19 @@ export class DefaultLlm {
   }
 
   /** Records the request if allowed; returns an error message otherwise. */
-  private admit(ip: string, generation: boolean): string | null {
+  private admit(ip: string, generation: boolean, code?: RedeemCode): string | null {
     const now = Date.now()
     const window = generation ? this.minute : this.getMinute
     const limit = generation ? this.config.perMinute : GET_PER_MINUTE
-    const times = (window.get(ip) ?? []).filter((t) => t > now - 60_000)
+    // A code is limited per minute on its own, and by its quota instead of the daily count.
+    const who = code ? `code:${code.code}` : ip
+    const times = (window.get(who) ?? []).filter((t) => t > now - 60_000)
     if (window.size > 50_000) window.clear()
     if (times.length >= limit) return '请求太频繁，请稍后再试'
-    if (generation) {
+    if (generation && code) {
+      this.rollDay()
+      this.day.requests++
+    } else if (generation) {
       this.rollDay()
       const used = this.day.perIp.get(ip) ?? 0
       if (used >= this.config.perDay)
@@ -201,8 +218,63 @@ export class DefaultLlm {
       this.day.requests++
     }
     times.push(now)
-    window.set(ip, times)
+    window.set(who, times)
     return null
+  }
+
+  /** The redeem code a request carries as its key, if any; placeholder and empty mean none. */
+  private keyOf(req: IncomingMessage): string | null {
+    const m = /^Bearer\s+(.+)$/i.exec(req.headers.authorization ?? '')
+    const raw =
+      m?.[1] ?? (typeof req.headers['x-api-key'] === 'string' ? req.headers['x-api-key'] : '')
+    const key = raw.trim()
+    return key && key !== PLACEHOLDER_KEY ? key : null
+  }
+
+  /** Why a code can't be used right now, or null. */
+  private codeProblem(code: RedeemCode | undefined): [number, string] | null {
+    if (!code) return [401, '兑换码无效，请检查后重新输入']
+    if (!code.enabled) return [403, '这个兑换码已被停用']
+    if (code.used >= code.quota) return [402, '兑换码的额度已用完']
+    return null
+  }
+
+  /** POST /llm/redeem {code}: checks a code and reports its quota. */
+  private async redeem(
+    req: IncomingMessage,
+    ip: string,
+    fail: (s: number, m: string) => boolean,
+    res: ServerResponse,
+  ): Promise<boolean> {
+    if (req.method !== 'POST') return fail(405, 'method not allowed')
+    const now = Date.now()
+    const recent = (this.redeemFailures.get(ip) ?? []).filter((t) => t > now - 10 * 60_000)
+    if (recent.length >= REDEEM_FAILURES) return fail(429, '输错次数太多，请 10 分钟后再试')
+    let input: string
+    try {
+      const chunks: Buffer[] = []
+      let size = 0
+      for await (const chunk of req) {
+        size += (chunk as Buffer).length
+        if (size > 4096) throw new Error()
+        chunks.push(chunk as Buffer)
+      }
+      const body = JSON.parse(Buffer.concat(chunks).toString('utf8')) as { code?: unknown }
+      input = typeof body.code === 'string' ? body.code : ''
+    } catch {
+      return fail(400, '请求格式错误')
+    }
+    const code = input ? this.codes.get(input) : undefined
+    if (!code) {
+      recent.push(now)
+      this.redeemFailures.set(ip, recent)
+      if (this.redeemFailures.size > 50_000) this.redeemFailures.clear()
+      return fail(401, '兑换码无效，请检查后重新输入')
+    }
+    this.codes.redeemed(code)
+    res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' })
+    res.end(JSON.stringify({ code: code.code, ...this.codes.status(code) }))
+    return true
   }
 
   /** Handles /llm/v1/*; returns false for other paths. */
@@ -222,11 +294,24 @@ export class DefaultLlm {
       return fail(503, '默认服务暂未开放，请添加自己的服务商')
     if (!c.allowDesktop && !this.fromWeb(req))
       return fail(403, '默认服务目前只在网页版 anydot.app/app 开放，请在设置里添加自己的服务商')
+    if (url.pathname === '/llm/redeem') return this.redeem(req, ip, fail, res)
     const sub = url.pathname.startsWith(`${prefix}/`) ? url.pathname.slice(prefix.length) : ''
     if (!ALLOWED.some((r) => r.test(sub))) return fail(404, 'not found')
     if (req.method !== 'GET' && req.method !== 'POST') return fail(405, 'method not allowed')
 
     const generation = req.method === 'POST'
+    const key = this.keyOf(req)
+    const code = key ? this.codes.get(key) : undefined
+    if (key) {
+      const problem = this.codeProblem(code)
+      if (problem) return fail(...problem)
+    } else if (generation && c.requireCode) {
+      return fail(
+        402,
+        '默认服务需要兑换码：点右上角「兑换码」输入后即可使用，或在设置里添加自己的服务商',
+      )
+    }
+    let estimated = 0
     let body: Buffer | undefined
     if (generation) {
       const chunks: Buffer[] = []
@@ -249,15 +334,25 @@ export class DefaultLlm {
           return fail(400, '请求格式错误')
         }
         const input = estimateInputTokens(json)
+        estimated = input
         if (input > c.maxInputTokens)
           return fail(
             400,
             `对话太长（约 ${input} token，默认服务上限 ${c.maxInputTokens}），请新建一个对话继续`,
           )
-        if (capOutputTokens(sub, json, c.maxOutputTokens)) body = Buffer.from(JSON.stringify(json))
+        let changed = capOutputTokens(sub, json, c.maxOutputTokens)
+        // Streamed chat completions only report usage when asked to; the code is charged by it.
+        if (code && sub === '/chat/completions' && json.stream === true) {
+          const so = (json.stream_options ?? {}) as Record<string, unknown>
+          if (so.include_usage !== true) {
+            json.stream_options = { ...so, include_usage: true }
+            changed = true
+          }
+        }
+        if (changed) body = Buffer.from(JSON.stringify(json))
       }
     }
-    const denied = this.admit(ip, generation)
+    const denied = this.admit(ip, generation, code)
     if (denied) {
       this.day.rejected++
       return fail(429, denied)
@@ -269,12 +364,24 @@ export class DefaultLlm {
       if (typeof v === 'string') headers[h] = v
     }
     if (req.headers['x-api-key']) headers['x-api-key'] = c.apiKey
+    const meter = code && generation ? new UsageMeter() : null
+    const charge = () => {
+      if (!meter || !code) return
+      meter.end()
+      // Without reported usage, charge the estimated input plus the response size, capped.
+      const tokens = meter.found
+        ? meter.total
+        : upstream?.ok
+          ? estimated + Math.min(Math.ceil(meter.bytes / 4), c.maxOutputTokens)
+          : 0
+      this.codes.charge(code, tokens)
+    }
 
     const abort = new AbortController()
     res.on('close', () => {
       if (!res.writableFinished) abort.abort()
     })
-    let upstream: Response
+    let upstream: Response | undefined
     try {
       upstream = await (this.opts.fetch ?? fetch)(`${c.baseUrl}${sub}${url.search}`, {
         method: req.method,
@@ -303,12 +410,24 @@ export class DefaultLlm {
     res.writeHead(upstream.status, out)
     if (!upstream.body) {
       res.end()
+      charge()
       return true
     }
     try {
-      await pipeline(Readable.fromWeb(upstream.body as never), res)
+      await pipeline(
+        Readable.fromWeb(upstream.body as never),
+        async function* (src: AsyncIterable<Buffer>) {
+          for await (const chunk of src) {
+            meter?.push(chunk)
+            yield chunk
+          }
+        },
+        res,
+      )
     } catch {
       // Client went away or upstream broke mid-stream; nothing left to send.
+    } finally {
+      charge()
     }
     return true
   }

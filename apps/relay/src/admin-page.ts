@@ -88,6 +88,7 @@ export const ADMIN_PAGE = /* html */ `<!doctype html>
       <form id="llmForm">
         <label class="row" style="margin-bottom:6px"><input name="enabled" type="checkbox" style="width:auto"> 开放给网页版用户</label>
         <label class="row" style="margin-bottom:10px"><input name="allowDesktop" type="checkbox" style="width:auto"> 同时开放给桌面端（桌面端会自动添加「AnyDot 默认」；关闭时只认 anydot.app 网页发来的请求，脚本可以伪装，主要靠次数限制和令牌额度兜底）</label>
+        <label class="row" style="margin-bottom:10px"><input name="requireCode" type="checkbox" style="width:auto"> 必须使用兑换码（勾选后没有兑换码的用户不能用默认服务；不勾选时没有兑换码也能按下面的 IP 次数免费用）</label>
         <label class="field"><span>服务商 Base URL</span><input name="baseUrl" placeholder="https://aitechflux.com/v1"></label>
         <label class="field"><span>API Key <span id="llmKeyHint"></span></span><input name="apiKey" type="password" autocomplete="off" placeholder="留空则不修改"></label>
         <label class="field"><span>允许的模型（空格或换行分隔，留空表示不限）</span><textarea name="models" placeholder="gpt-5-mini claude-haiku-4-5"></textarea></label>
@@ -99,6 +100,24 @@ export const ADMIN_PAGE = /* html */ `<!doctype html>
         </div>
         <div class="row"><button class="primary">保存</button><span id="llmMsg" class="grow"></span></div>
       </form>
+    </section>
+
+    <section>
+      <div class="row"><h2 style="margin:0">兑换码</h2><span class="grow"></span><span class="soft" id="codeCount"></span></div>
+      <p class="soft">用户在网页版右上角输入兑换码后，就用这个码调用上面的默认服务商，每次请求的输入+输出 token 从额度里扣。用码的请求不受“每个 IP 每天”次数限制，每分钟次数按码单独算。停用后立即生效。</p>
+      <form id="codeForm" class="grid2">
+        <label class="field"><span>额度（token）</span><input name="quota" type="number" min="1" value="1000000" required></label>
+        <label class="field"><span>生成数量</span><input name="count" type="number" min="1" max="100" value="1" required></label>
+        <label class="field" style="grid-column:1/-1"><span>备注（发给谁）</span><input name="label" maxlength="60" placeholder="比如：小王、活动赠送"></label>
+        <div class="row" style="grid-column:1/-1"><button class="primary">生成兑换码</button><span id="codeMsg" class="grow"></span></div>
+      </form>
+      <div id="newCodes" class="secret hidden">
+        <div>新生成的兑换码：</div>
+        <code id="newCodesValue" style="white-space:pre-wrap"></code>
+        <div class="row" style="margin-top:8px"><button id="copyCodes" type="button">复制</button><button id="hideCodes" type="button">收起</button></div>
+      </div>
+      <input id="codeFilter" placeholder="搜索兑换码或备注" style="margin-top:12px">
+      <div class="tokens" id="codes" style="margin-top:4px"></div>
     </section>
 
     <section>
@@ -214,6 +233,7 @@ export const ADMIN_PAGE = /* html */ `<!doctype html>
     show('app')
     render(r.state)
     loadFeedback()
+    loadCodes()
   }
 
   function render(s) {
@@ -258,6 +278,7 @@ export const ADMIN_PAGE = /* html */ `<!doctype html>
     var d = s.defaultLlm, lf = $('llmForm')
     lf.enabled.checked = d.enabled
     lf.allowDesktop.checked = d.allowDesktop
+    lf.requireCode.checked = d.requireCode
     lf.baseUrl.value = d.baseUrl
     lf.apiKey.value = ''
     lf.models.value = d.models.join('\\n')
@@ -287,9 +308,51 @@ export const ADMIN_PAGE = /* html */ `<!doctype html>
     if (!rows.length) rows.push(el('div', { className: 'soft', textContent: '还没有反馈' }))
     $('feedback').replaceChildren.apply($('feedback'), rows)
   }
+  var codeItems = []
+  var num = function (n) { return Number(n).toLocaleString('zh-CN') }
+  var dash = function (c) { return c.replace(/(.{4})(?=.)/g, '$1-') }
+  function renderCodes(r) {
+    if (r) codeItems = r.items
+    var q = $('codeFilter').value.trim().toUpperCase().replace(/-/g, '')
+    var list = codeItems.filter(function (c) { return !q || c.code.indexOf(q) >= 0 || c.label.toUpperCase().indexOf(q) >= 0 })
+    var on = codeItems.filter(function (c) { return c.enabled }).length
+    $('codeCount').textContent = codeItems.length ? codeItems.length + ' 个 · 启用 ' + on : ''
+    var put = function (c, patch) {
+      return call('PUT', '/redeem-codes/' + c.code, patch).then(renderCodes).catch(fail)
+    }
+    var rows = list.map(function (c) {
+      var toggle = el('button', { textContent: c.enabled ? '停用' : '启用' })
+      toggle.onclick = function () { put(c, { enabled: !c.enabled }) }
+      var quota = el('button', { textContent: '改额度' })
+      quota.onclick = function () {
+        var v = prompt('新的总额度（token），当前已用 ' + num(c.used), String(c.quota))
+        if (v) put(c, { quota: v.replace(/[,\\s]/g, '') })
+      }
+      var reset = el('button', { textContent: '清零' })
+      reset.onclick = function () { if (confirm('把已用量清零？')) put(c, { resetUsage: true }) }
+      var del = el('button', { className: 'danger', textContent: '删除' })
+      del.onclick = function () {
+        if (!confirm('删除兑换码 ' + dash(c.code) + '？正在用它的用户会立即无法使用。')) return
+        call('DELETE', '/redeem-codes/' + c.code).then(renderCodes).catch(fail)
+      }
+      var left = Math.max(0, c.quota - c.used)
+      var state = !c.enabled ? '已停用' : left <= 0 ? '额度用完' : c.redeemedAt ? '使用中' : '未兑换'
+      return el('div', { style: c.enabled ? '' : 'opacity:.6' }, [
+        el('div', { className: 'grow' }, [
+          el('div', {}, [el('code', { textContent: dash(c.code) }), c.label ? '  ' + c.label : '', el('span', { className: 'soft', textContent: '  ' + state })]),
+          el('div', { className: 'soft', textContent: '已用 ' + num(c.used) + ' / ' + num(c.quota) + '（剩 ' + num(left) + '）· ' + c.requests + ' 次请求 · 兑换 ' + fmt(c.redeemedAt) + ' · 最近使用 ' + fmt(c.lastUsedAt) }),
+        ]),
+        el('div', { className: 'row', style: 'flex-wrap:wrap;justify-content:flex-end' }, [toggle, quota, reset, del]),
+      ])
+    })
+    if (!rows.length) rows.push(el('div', { className: 'soft', textContent: codeItems.length ? '没有匹配的兑换码' : '还没有兑换码' }))
+    $('codes').replaceChildren.apply($('codes'), rows)
+  }
+  function loadCodes() { return call('GET', '/redeem-codes').then(renderCodes).catch(fail) }
+
   function loadFeedback() { return call('GET', '/feedback').then(renderFeedback).catch(fail) }
 
-  function load() { return call('GET', '/state').then(function (s) { show('app'); render(s); loadFeedback() }) }
+  function load() { return call('GET', '/state').then(function (s) { show('app'); render(s); loadFeedback(); loadCodes() }) }
 
   $('setupForm').onsubmit = function (e) {
     e.preventDefault()
@@ -328,6 +391,7 @@ export const ADMIN_PAGE = /* html */ `<!doctype html>
     call('PUT', '/default-llm', {
       enabled: f.enabled.checked,
       allowDesktop: f.allowDesktop.checked,
+      requireCode: f.requireCode.checked,
       baseUrl: f.baseUrl.value,
       apiKey: f.apiKey.value,
       models: f.models.value.split(/[\\s,]+/),
@@ -344,6 +408,22 @@ export const ADMIN_PAGE = /* html */ `<!doctype html>
       $('llmMsg').textContent = '保存失败：' + err.message
     })
   }
+  $('codeForm').onsubmit = function (e) {
+    e.preventDefault()
+    call('POST', '/redeem-codes', fields(e.target)).then(function (r) {
+      $('newCodesValue').textContent = r.created.map(dash).join('\\n')
+      $('newCodes').classList.remove('hidden')
+      $('codeMsg').textContent = ''
+      e.target.label.value = ''
+      renderCodes(r)
+    }).catch(function (err) {
+      $('codeMsg').style.color = 'var(--warn)'
+      $('codeMsg').textContent = '生成失败：' + err.message
+    })
+  }
+  $('codeFilter').oninput = function () { renderCodes() }
+  $('copyCodes').onclick = function () { navigator.clipboard.writeText($('newCodesValue').textContent) }
+  $('hideCodes').onclick = function () { $('newCodes').classList.add('hidden') }
   $('accountForm').onsubmit = function (e) {
     e.preventDefault()
     var f = fields(e.target)

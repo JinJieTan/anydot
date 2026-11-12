@@ -458,6 +458,7 @@ export async function startRelay(
     close: () =>
       new Promise((r) => {
         access.flush()
+        defaultLlm.codes.flush()
         for (const c of wss.clients) c.terminate()
         wss.close()
         server.closeAllConnections()

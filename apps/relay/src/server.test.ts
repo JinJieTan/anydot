@@ -508,4 +508,83 @@ describe('relay admin', () => {
     expect(short.status).toBe(200)
     expect(JSON.parse(seen.at(-1)!.body)).toMatchObject({ max_tokens: 300 })
   })
+
+  it('lets redeem codes use the default provider and charges their tokens', async () => {
+    const bodies: string[] = []
+    const upstream: typeof fetch = async (input, init) => {
+      bodies.push(init?.body ? Buffer.from(init.body as Uint8Array).toString() : '')
+      if (String(input).endsWith('/models')) return Response.json({ data: [{ id: 'm' }] })
+      return new Response(
+        'data: {"choices":[{"delta":{"content":"hi"}}]}\n\n' +
+          'data: {"choices":[],"usage":{"prompt_tokens":120,"completion_tokens":30}}\n\ndata: [DONE]\n\n',
+        { headers: { 'content-type': 'text/event-stream' } },
+      )
+    }
+    const { r, call } = await adminRelay({ publicUrl: 'https://anydot.app/ctl' }, upstream)
+    await call('PUT', '/default-llm', {
+      enabled: true,
+      baseUrl: 'https://gw.example.com',
+      apiKey: 'sk-server',
+      perDay: 1,
+      requireCode: true,
+    })
+    const web = { Origin: 'https://anydot.app', 'Content-Type': 'application/json' }
+    const chat = (key: string) =>
+      fetch(`${r.url}/llm/v1/chat/completions`, {
+        method: 'POST',
+        headers: { ...web, Authorization: `Bearer ${key}` },
+        body: JSON.stringify({ model: 'm', stream: true }),
+      })
+    const redeem = (code: string) =>
+      fetch(`${r.url}/llm/redeem`, { method: 'POST', headers: web, body: JSON.stringify({ code }) })
+
+    // Without a code, generation is refused once the admin requires one; the model list still answers.
+    expect((await chat('anydot-default')).status).toBe(402)
+    expect((await fetch(`${r.url}/llm/v1/models`, { headers: web })).status).toBe(200)
+
+    const made = (await (
+      await call('POST', '/redeem-codes', { quota: 200, label: '小王' })
+    ).json()) as {
+      created: string[]
+    }
+    const code = made.created[0]!
+    expect(code).toMatch(/^[A-Z2-9]{16}$/)
+    expect((await redeem('NOPE')).status).toBe(401)
+    // Dashes, spaces and case don't matter.
+    const dashed = code.toLowerCase().replace(/(.{4})(?=.)/g, '$1-')
+    expect(await (await redeem(dashed)).json()).toEqual({
+      code,
+      quota: 200,
+      used: 0,
+      remaining: 200,
+      enabled: true,
+    })
+
+    // Usage comes from the stream; streamed chat completions are asked to report it.
+    // Code requests skip the per-IP daily count (perDay is 1 here).
+    expect(await (await chat(code)).text()).toContain('[DONE]')
+    expect(JSON.parse(bodies.at(-1)!)).toMatchObject({ stream_options: { include_usage: true } })
+    expect(await (await redeem(code)).json()).toMatchObject({ used: 150, remaining: 50 })
+    expect((await chat(code)).status).toBe(200)
+    // Over quota now (300 of 200): refused without retrying (402).
+    const spent = await chat(code)
+    expect(spent.status).toBe(402)
+    expect(((await spent.json()) as { error: { message: string } }).error.message).toContain('用完')
+    expect((await chat('WRONGCODE')).status).toBe(401)
+
+    // The admin can raise the quota, disable and delete.
+    await call('PUT', `/redeem-codes/${code}`, { quota: 1000 })
+    expect((await chat(code)).status).toBe(200)
+    await call('PUT', `/redeem-codes/${code}`, { enabled: false })
+    expect((await chat(code)).status).toBe(403)
+    const list = (await (await call('GET', '/redeem-codes')).json()) as {
+      items: { code: string; used: number; requests: number; label: string; redeemedAt: number }[]
+    }
+    expect(list.items[0]).toMatchObject({ code, used: 450, requests: 3, label: '小王' })
+    expect(list.items[0]!.redeemedAt).toBeGreaterThan(0)
+    await call('PUT', `/redeem-codes/${code}`, { enabled: true, resetUsage: true })
+    expect(await (await redeem(code)).json()).toMatchObject({ used: 0, enabled: true })
+    expect((await call('DELETE', `/redeem-codes/${code}`)).status).toBe(200)
+    expect((await chat(code)).status).toBe(401)
+  })
 })

@@ -1,5 +1,10 @@
 import { inferCapabilities, listModels } from '@aitech/core'
 import type { Store } from '@aitech/db'
+import {
+  DEFAULT_PROVIDER_NAME,
+  DEFAULT_PROVIDER_URL,
+  PLACEHOLDER_KEY,
+} from './default-provider-constants'
 
 /**
  * The built-in "AnyDot 默认" provider: requests go to the relay at anydot.app,
@@ -7,9 +12,8 @@ import type { Store } from '@aitech/db'
  * app only holds a placeholder key. Shared by the web worker and the desktop
  * main process; the relay decides which of the two it serves.
  */
-export const DEFAULT_PROVIDER_URL = 'https://anydot.app/ctl/llm/v1'
-export const DEFAULT_PROVIDER_NAME = 'AnyDot 默认'
-const PLACEHOLDER_KEY = 'anydot-default'
+
+export { DEFAULT_PROVIDER_NAME, DEFAULT_PROVIDER_URL }
 const SEEDED = 'defaultProviderSeeded'
 
 /**

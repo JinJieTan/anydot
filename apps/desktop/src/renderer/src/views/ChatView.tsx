@@ -4,6 +4,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import type { Attachment, ConversationDTO, PermissionMode, Rpc } from '../../../shared/ipc'
 import { Composer } from '../components/Composer'
 import { AssistantMessage, UserMessage } from '../components/Message'
+import { RedeemButton } from '../components/Redeem'
 import { ModelPicker, ThinkingPicker } from '../components/ModelPicker'
 import type { ToolResultPart } from '../components/ToolCall'
 import {
@@ -150,7 +151,9 @@ export function ChatView() {
     const noProviders = providers.length === 0
     return (
       <div className="flex h-full flex-col">
-        <div className="drag h-12 shrink-0" />
+        <div className="drag flex h-12 shrink-0 items-center justify-end px-4">
+          {isWeb && <RedeemButton />}
+        </div>
         <div className="flex flex-1 flex-col items-center justify-center px-6 pb-24 max-md:px-3">
           <div className="w-full max-w-2xl">
             <div className="mb-8 flex flex-col items-center text-center">
@@ -281,6 +284,7 @@ export function ChatView() {
             </IconButton>
           )
         )}
+        {isWeb && <RedeemButton />}
         <IconButton label="对话设置" onClick={() => setShowSettings(true)}>
           <Settings2 className="size-4" />
         </IconButton>

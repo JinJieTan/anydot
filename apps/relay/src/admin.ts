@@ -247,6 +247,28 @@ export function createAdmin(deps: {
       return json(200, state())
     }
 
+    if (route === 'GET /redeem-codes') return json(200, { items: deps.defaultLlm.codes.list() })
+    if (route === 'POST /redeem-codes') {
+      try {
+        const made = deps.defaultLlm.codes.create(body)
+        return json(200, { created: made.map((c) => c.code), items: deps.defaultLlm.codes.list() })
+      } catch (err) {
+        return json(400, { error: (err as Error).message })
+      }
+    }
+    const codeRoute = /^(PUT|DELETE) \/redeem-codes\/([\w-]+)$/.exec(route)
+    if (codeRoute) {
+      const codes = deps.defaultLlm.codes
+      try {
+        const found =
+          codeRoute[1] === 'PUT' ? codes.update(codeRoute[2]!, body) : codes.remove(codeRoute[2]!)
+        if (!found) return json(404, { error: '兑换码不存在' })
+      } catch (err) {
+        return json(400, { error: (err as Error).message })
+      }
+      return json(200, { items: codes.list() })
+    }
+
     if (route === 'GET /feedback') return json(200, { items: deps.feedback.list() })
     const delFeedback = /^DELETE \/feedback\/([\w-]+)$/.exec(route)
     if (delFeedback) {
