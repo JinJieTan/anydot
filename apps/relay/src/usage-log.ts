@@ -10,6 +10,8 @@ export interface UsageEntry {
   status: number
   inputTokens: number
   outputTokens: number
+  /** Points charged (0 on the old token-billed upstream's free paths). */
+  points?: number
   durationMs: number
   stream: boolean
   ip: string
@@ -43,8 +45,8 @@ export class UsageLog {
   add(e: UsageEntry) {
     this.db
       .prepare(
-        `INSERT INTO usage_log (user_id, at, kind, path, model, status, input_tokens, output_tokens, duration_ms, stream, ip, error)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO usage_log (user_id, at, kind, path, model, status, input_tokens, output_tokens, duration_ms, stream, ip, error, points)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         e.userId,
@@ -59,6 +61,7 @@ export class UsageLog {
         e.stream ? 1 : 0,
         e.ip,
         (e.error ?? '').slice(0, 300),
+        Math.round(e.points ?? 0),
       )
   }
 

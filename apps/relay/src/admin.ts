@@ -3,7 +3,9 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { AuthMode } from '@aitech/protocol'
 import { ENV_TOKEN_ID, type AccessStore, type Limits } from './access'
 import { ADMIN_PAGE } from './admin-page'
+import { createAdminCatalog } from './admin-catalog'
 import { createAdminUsers, type AdminUsersDeps } from './admin-users'
+import type { Catalog } from './catalog'
 import { accessToken, CfAccessVerifier } from './cf-access'
 import type { DefaultLlm, DefaultLlmState } from './default-llm'
 import type { FeedbackStore } from './feedback'
@@ -56,6 +58,7 @@ export function createAdmin(deps: {
   access: AccessStore
   feedback: FeedbackStore
   defaultLlm: DefaultLlm
+  catalog: Catalog
   settings: SettingsStore
   users: AdminUsersDeps
   fetch?: typeof fetch
@@ -71,6 +74,7 @@ export function createAdmin(deps: {
   const sessions = new Map<string, { until: number; email: string | null }>()
   const verifier = new CfAccessVerifier(deps.fetch)
   const users = createAdminUsers(deps.users)
+  const catalogApi = createAdminCatalog(deps.catalog, deps.fetch)
 
   let setupCode: string | null = null
   if (!access.hasAdmin) {
@@ -237,6 +241,7 @@ export function createAdmin(deps: {
 
     if (route === 'GET /state') return json(200, state(sid))
     if (await users(route, body, url, json)) return true
+    if (await catalogApi(route, body, json)) return true
     if (route === 'POST /logout') {
       sessions.delete(sid)
       return json(200, {})

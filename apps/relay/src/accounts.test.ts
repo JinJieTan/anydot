@@ -404,6 +404,96 @@ describe('accounts over HTTP', () => {
     expect((await chat(b)).status).toBe(402)
   })
 
+  it('routes catalog models to their channel and charges points', async () => {
+    const seen: { url: string; auth: string | null; model: string }[] = []
+    const upstream: typeof fetch = async (input, init) => {
+      const h = new Headers(init?.headers)
+      const body = init?.body
+        ? (JSON.parse(Buffer.from(init.body as Uint8Array).toString()) as Body)
+        : {}
+      seen.push({ url: String(input), auth: h.get('authorization'), model: body.model })
+      if (String(input).includes('/images/'))
+        return Response.json({ data: [{ b64_json: 'x' }, { b64_json: 'y' }] })
+      return new Response(
+        'data: {"choices":[{"delta":{"content":"hi"}}]}\n\n' +
+          'data: {"choices":[],"usage":{"prompt_tokens":1000,"completion_tokens":500}}\n\ndata: [DONE]\n\n',
+        { headers: { 'content-type': 'text/event-stream' } },
+      )
+    }
+    const { admin, browser, register } = await setupRelay(upstream)
+    const a = await admin('POST', '/channels', {
+      name: 'chat gw',
+      baseUrl: 'https://a.example.com',
+      apiKey: 'sk-a-secret',
+    })
+    expect(JSON.stringify(a.body)).not.toContain('sk-a-secret')
+    const b = await admin('POST', '/channels', {
+      name: 'image gw',
+      baseUrl: 'https://b.example.com',
+      apiKey: 'sk-b-secret',
+    })
+    const [chA, chB] = (b.body.channels as { id: string }[]).map((c) => c.id)
+    expect((await admin('POST', '/models', { id: 'smart', channelId: 'nope' })).body.error).toMatch(
+      /渠道/,
+    )
+    await admin('POST', '/models', {
+      id: 'smart',
+      name: 'Smart',
+      channelId: chA,
+      upstreamModel: 'gpt-real',
+      inPrice: 2,
+      outPrice: 4,
+      callPrice: 1,
+    })
+    await admin('POST', '/models', {
+      id: 'paint',
+      name: 'Paint',
+      kind: 'image',
+      channelId: chB,
+      callPrice: 30,
+    })
+    expect((await admin('DELETE', `/channels/${chA}`)).body.error).toMatch(/模型/)
+
+    await admin('PUT', '/default-llm', { enabled: true })
+    const u = browser()
+    await register(u, 'pts@qq.com')
+    // Users see models, not channels.
+    const list = await u('GET', '/llm/v1/models')
+    expect(list.body.data.map((m: Body) => m.id)).toEqual(['smart', 'paint'])
+    expect(JSON.stringify(list.body)).not.toMatch(/example\.com|sk-/)
+
+    // 1000 in × 2 + 500 out × 4 per 1000 tokens + 1 per request = 5 points.
+    const chat = await u('POST', '/llm/v1/chat/completions', { model: 'smart', stream: true })
+    expect(chat.status).toBe(200)
+    expect(seen.at(-1)).toEqual({
+      url: 'https://a.example.com/v1/chat/completions',
+      auth: 'Bearer sk-a-secret',
+      model: 'gpt-real',
+    })
+    expect((await u('GET', '/account')).body.entitlement.trialTokens).toBe(200_000 - 5)
+
+    // Two images at 30 points each, from the other channel.
+    const img = await u('POST', '/llm/v1/images/generations', { model: 'paint', n: 2, prompt: 'x' })
+    expect(img.status).toBe(200)
+    expect(seen.at(-1)).toMatchObject({ url: 'https://b.example.com/v1/images/generations' })
+    expect((await u('GET', '/account')).body.entitlement.trialTokens).toBe(200_000 - 65)
+
+    // A chat model can't be called as an image model, and unknown models are refused.
+    expect(
+      (await u('POST', '/llm/v1/images/generations', { model: 'smart', prompt: 'x' })).status,
+    ).toBe(403)
+    expect((await u('POST', '/llm/v1/chat/completions', { model: 'gpt-real' })).status).toBe(403)
+
+    // Not enough points for an image: refused before the upstream.
+    const acct = await u('GET', '/account')
+    await admin('POST', `/users/${acct.body.user.id}/grant`, { tokens: -199_900, note: 'test' })
+    const before = seen.length
+    expect(
+      (await u('POST', '/llm/v1/images/generations', { model: 'paint', n: 2, prompt: 'x' })).status,
+    ).toBe(402)
+    expect(seen.length).toBe(before)
+  })
+
   it('redeems a code into the account once', async () => {
     const { admin, browser, register } = await setupRelay()
     const made = await admin('POST', '/redeem-codes', { quota: 5000, count: 1 })

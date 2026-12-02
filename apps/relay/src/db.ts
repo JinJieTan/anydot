@@ -180,6 +180,43 @@ const MIGRATIONS = [
     at INTEGER NOT NULL
   );
   `,
+  /* 2: channels and the model catalog (what users see: models, never channels) */ `
+  CREATE TABLE channels (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    -- Upstream base URL, normalized to end in /v1.
+    base_url TEXT NOT NULL,
+    api_key TEXT NOT NULL DEFAULT '',
+    enabled INTEGER NOT NULL DEFAULT 1,
+    note TEXT NOT NULL DEFAULT '',
+    created_at INTEGER NOT NULL
+  );
+
+  CREATE TABLE catalog_models (
+    -- The id users and the apps call.
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    description TEXT NOT NULL DEFAULT '',
+    kind TEXT NOT NULL CHECK (kind IN ('chat', 'image', 'video')),
+    channel_id TEXT NOT NULL REFERENCES channels(id),
+    -- The model id sent to the channel.
+    upstream_model TEXT NOT NULL,
+    vision INTEGER NOT NULL DEFAULT 0,
+    reasoning INTEGER NOT NULL DEFAULT 0,
+    -- Points: per 1000 input / output tokens, per request (or image), per video second.
+    in_price REAL NOT NULL DEFAULT 0,
+    out_price REAL NOT NULL DEFAULT 0,
+    call_price REAL NOT NULL DEFAULT 0,
+    second_price REAL NOT NULL DEFAULT 0,
+    enabled INTEGER NOT NULL DEFAULT 1,
+    sort INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL
+  );
+  CREATE INDEX catalog_models_channel ON catalog_models(channel_id);
+  `,
+  /* 3: points charged per request */ `
+  ALTER TABLE usage_log ADD COLUMN points INTEGER NOT NULL DEFAULT 0;
+  `,
 ]
 
 /** Opens (or creates) anydot.db in `dataDir`; ':memory:' for tests. */

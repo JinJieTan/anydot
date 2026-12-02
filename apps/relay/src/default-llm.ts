@@ -5,8 +5,10 @@ import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import type { UserRow } from './accounts'
 import type { Billing } from './billing'
+import { cost, type Catalog, type CatalogModel, type Channel } from './catalog'
 import { RedeemCodes, UsageMeter, type RedeemCode } from './redeem-codes'
 import { capOutputTokens, estimateInputTokens } from './token-limits'
+import { normalizeLlmBaseUrl } from './url'
 import { usageKind, type UsageLog } from './usage-log'
 
 /** Accounts, for when users log in to use the default provider. */
@@ -88,15 +90,7 @@ const PLACEHOLDER_KEY = 'anydot-default'
 /** Wrong codes per IP per 10 minutes before /llm/redeem stops answering. */
 const REDEEM_FAILURES = 20
 
-export function normalizeLlmBaseUrl(input: string): string {
-  const url = new URL(input.trim())
-  if (!/^https?:$/.test(url.protocol)) throw new Error('必须是 http(s) 地址')
-  const path = url.pathname.replace(/\/+$/, '')
-  url.pathname = path.endsWith('/v1') ? path : `${path}/v1`
-  url.search = ''
-  url.hash = ''
-  return url.toString().replace(/\/+$/, '')
-}
+export { normalizeLlmBaseUrl }
 
 const keyHint = (k: string) =>
   !k ? null : k.length <= 10 ? '••••' : `${k.slice(0, 3)}…${k.slice(-4)}`
@@ -119,6 +113,8 @@ export class DefaultLlm {
       /** Origins of the web app (e.g. https://anydot.app); localhost is always one. */
       webOrigins?: () => string[]
       users?: LlmUsers
+      /** Channels and models; once it has models, requests are routed and priced by it. */
+      catalog?: Catalog
     } = {},
   ) {
     mkdirSync(dataDir, { recursive: true })
@@ -175,8 +171,9 @@ export class DefaultLlm {
     if (patch.enabled !== undefined) next.enabled = !!patch.enabled
     if (patch.allowDesktop !== undefined) next.allowDesktop = !!patch.allowDesktop
     if (patch.requireCode !== undefined) next.requireCode = !!patch.requireCode
-    if (next.enabled && (!next.baseUrl || !next.apiKey))
-      throw new Error('启用前请先填写服务商地址和 Key')
+    // With models in the catalog the channels hold the upstreams; otherwise this one is needed.
+    if (next.enabled && this.opts.catalog?.empty !== false && (!next.baseUrl || !next.apiKey))
+      throw new Error('启用前请先填写服务商地址和 Key，或在“渠道与模型”里添加模型')
     this.config = next
     const tmp = `${this.file}.tmp`
     writeFileSync(tmp, JSON.stringify(this.config, null, 2), { mode: 0o600 })
@@ -309,7 +306,8 @@ export class DefaultLlm {
       return true
     }
     const c = this.config
-    if (!c.enabled || !c.baseUrl || !c.apiKey)
+    const catalog = this.opts.catalog && !this.opts.catalog.empty ? this.opts.catalog : null
+    if (!c.enabled || (!catalog && (!c.baseUrl || !c.apiKey)))
       return fail(503, '默认服务暂未开放，请添加自己的服务商')
     if (!c.allowDesktop && !this.fromWeb(req))
       return fail(403, '默认服务目前只在网页版 anydot.app 开放，请在设置里添加自己的服务商')
@@ -319,6 +317,7 @@ export class DefaultLlm {
     if (req.method !== 'GET' && req.method !== 'POST') return fail(405, 'method not allowed')
 
     const generation = req.method === 'POST'
+    if (catalog && sub !== '/models' && /^\/videos/.test(sub)) return fail(404, '视频生成暂未开放')
     const users = this.opts.users
     const user = users?.currentUser(req) ?? null
     const loginRequired = !!users?.requireLogin()
@@ -358,10 +357,30 @@ export class DefaultLlm {
         )
       }
     }
+    if (catalog && sub === '/models') {
+      res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' })
+      const planModels = user ? users!.billing.models(user) : []
+      const data = catalog.list(planModels).map((m) => ({
+        id: m.id,
+        object: 'model',
+        owned_by: 'anydot',
+        name: m.name,
+        kind: m.kind,
+        capabilities: [
+          ...(m.kind === 'chat' ? ['chat'] : [m.kind]),
+          ...(m.vision ? ['vision'] : []),
+          ...(m.reasoning ? ['reasoning'] : []),
+        ],
+      }))
+      res.end(JSON.stringify({ object: 'list', data }))
+      return true
+    }
     const started = Date.now()
+    let routed: { model: CatalogModel; channel: Channel } | undefined
     let model = ''
     let streamed = false
     let estimated = 0
+    let imageCount = 1
     let body: Buffer | undefined
     if (generation) {
       const chunks: Buffer[] = []
@@ -373,6 +392,12 @@ export class DefaultLlm {
       }
       body = Buffer.concat(chunks)
       model = modelOf(body, req.headers['content-type'] ?? '') ?? ''
+      if (catalog) {
+        routed = model ? catalog.resolve(model) : undefined
+        const want = CHAT_PATHS.has(sub) ? 'chat' : sub.startsWith('/images') ? 'image' : 'chat'
+        if (!routed || routed.model.kind !== want)
+          return fail(403, `默认服务不提供模型 ${model || '(未指定)'}`)
+      }
       if (allowedModels.length && (!model || !allowedModels.includes(model)))
         return fail(
           403,
@@ -405,6 +430,20 @@ export class DefaultLlm {
         }
         if (changed) body = Buffer.from(JSON.stringify(json))
       }
+      if (routed) {
+        const ct = req.headers['content-type'] ?? ''
+        imageCount = imagesIn(body, ct)
+        if (routed.model.upstreamModel !== routed.model.id)
+          body = withModel(body, ct, routed.model.upstreamModel)
+        if (user) {
+          const need = cost(routed.model, {
+            inputTokens: estimated,
+            calls: routed.model.kind === 'image' ? imageCount : 1,
+          })
+          if (users!.billing.entitlement(user).available < need)
+            return fail(402, `点数不足：这个模型本次大约需要 ${need} 点，请先充值或升级套餐`)
+        }
+      }
     }
     const denied = this.admit(ip, generation, code, user)
     if (denied) {
@@ -412,12 +451,14 @@ export class DefaultLlm {
       return fail(429, denied)
     }
 
-    const headers: Record<string, string> = { Authorization: `Bearer ${c.apiKey}` }
+    const upstreamKey = routed ? routed.channel.apiKey : c.apiKey
+    const upstreamBase = routed ? routed.channel.baseUrl : c.baseUrl
+    const headers: Record<string, string> = { Authorization: `Bearer ${upstreamKey}` }
     for (const h of PASS_REQUEST) {
       const v = req.headers[h]
       if (typeof v === 'string') headers[h] = v
     }
-    if (req.headers['x-api-key']) headers['x-api-key'] = c.apiKey
+    if (req.headers['x-api-key']) headers['x-api-key'] = upstreamKey
     const meter = generation ? new UsageMeter() : null
     let charged = false
     const charge = (error = '') => {
@@ -431,7 +472,17 @@ export class DefaultLlm {
           ? Math.min(Math.ceil(meter.bytes / 4), c.maxOutputTokens)
           : 0
       const input = meter.found ? meter.input : upstream?.ok ? estimated : 0
-      const tokens = input + output
+      // Catalog models are priced in points; the old single upstream still bills tokens.
+      const tokens = routed
+        ? upstream?.ok
+          ? cost(
+              routed.model,
+              routed.model.kind === 'image'
+                ? { calls: imageCount }
+                : { inputTokens: input, outputTokens: output, calls: 1 },
+            )
+          : 0
+        : input + output
       if (code) this.codes.charge(code, tokens)
       if (user) users!.billing.charge(user.id, tokens)
       try {
@@ -443,6 +494,7 @@ export class DefaultLlm {
           status: upstream?.status ?? 502,
           inputTokens: input,
           outputTokens: output,
+          points: tokens,
           durationMs: Date.now() - started,
           stream: streamed,
           ip,
@@ -459,7 +511,7 @@ export class DefaultLlm {
     })
     let upstream: Response | undefined
     try {
-      upstream = await (this.opts.fetch ?? fetch)(`${c.baseUrl}${sub}${url.search}`, {
+      upstream = await (this.opts.fetch ?? fetch)(`${upstreamBase}${sub}${url.search}`, {
         method: req.method,
         headers,
         body: body && new Uint8Array(body),
@@ -525,4 +577,44 @@ export function modelOf(body: Buffer, contentType: string): string | null {
     return m ? Buffer.from(m[1]!, 'latin1').toString('utf8') : null
   }
   return null
+}
+
+/** How many images a request asks for (`n`), 1 when unknown. */
+function imagesIn(body: Buffer, contentType: string): number {
+  let n = 1
+  if (contentType.includes('application/json')) {
+    try {
+      n = Number((JSON.parse(body.toString('utf8')) as { n?: unknown }).n ?? 1)
+    } catch {
+      n = 1
+    }
+  } else if (contentType.includes('multipart/form-data')) {
+    const m = /name="n"\r\n(?:[^\r\n]*\r\n)*\r\n(\d+)\r\n/.exec(body.toString('latin1'))
+    n = m ? Number(m[1]) : 1
+  }
+  return Number.isInteger(n) && n >= 1 ? Math.min(n, 10) : 1
+}
+
+/** The request body with its `model` replaced (JSON or multipart). */
+function withModel(body: Buffer, contentType: string, model: string): Buffer {
+  if (contentType.includes('application/json')) {
+    try {
+      const v = JSON.parse(body.toString('utf8')) as Record<string, unknown>
+      return Buffer.from(JSON.stringify({ ...v, model }))
+    } catch {
+      return body
+    }
+  }
+  if (contentType.includes('multipart/form-data')) {
+    const text = body.toString('latin1')
+    const re = /(name="model"\r\n(?:[^\r\n]*\r\n)*\r\n)[^\r\n]*(\r\n)/
+    return Buffer.from(
+      text.replace(
+        re,
+        (_m, a: string, b: string) => `${a}${Buffer.from(model, 'utf8').toString('latin1')}${b}`,
+      ),
+      'latin1',
+    )
+  }
+  return body
 }

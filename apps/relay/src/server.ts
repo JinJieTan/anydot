@@ -21,6 +21,7 @@ import { AccessStore } from './access'
 import { AccountSettingsStore } from './account-settings'
 import { Accounts } from './accounts'
 import { Billing } from './billing'
+import { Catalog } from './catalog'
 import { openDb } from './db'
 import { smtpMailer, type Mailer } from './mailer'
 import { Payments } from './payments'
@@ -120,6 +121,7 @@ export async function startRelay(
   const accountSettings = new AccountSettingsStore(config.dataDir)
   const accounts = new Accounts(db)
   const billing = new Billing(db)
+  const catalog = new Catalog(db)
   const usage = new UsageLog(db)
   /** The web app: configured, else the relay's origin (anydot.app/ctl → anydot.app/). */
   const appUrl = () => {
@@ -149,6 +151,7 @@ export async function startRelay(
   const defaultLlm = new DefaultLlm(config.dataDir, {
     fetch: opts.fetch,
     log,
+    catalog,
     webOrigins: () => {
       const out: string[] = []
       for (const u of [publicUrl(), appUrl()])
@@ -189,6 +192,7 @@ export async function startRelay(
     access,
     feedback,
     defaultLlm,
+    catalog,
     settings,
     users: { db, accounts, billing, payments, usage, accountSettings, mailer, publicUrl, appUrl },
     version: VERSION,
