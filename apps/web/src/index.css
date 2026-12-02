@@ -1,5 +1,334 @@
-@import '../../desktop/src/renderer/src/index.css';
+@import 'tailwindcss';
 
-/* The renderer's components live in apps/desktop: scan them for Tailwind classes. */
-@source '../../desktop/src/renderer/src';
-@source './';
+/*
+ * Design tokens. Components use semantic names (bg-surface, text-fg-soft,
+ * border-line …) so light/dark is handled here only. Theme follows the OS
+ * unless the visitor picks one.
+ */
+:root {
+  color-scheme: light dark;
+  /* Warm paper and ink, with the logo's vermilion as the accent. */
+  --canvas: #f3f1ea;
+  --surface: #faf9f5;
+  --muted: #ebe9e0;
+  --line: #e3e0d5;
+  --line-strong: #cfcbbd;
+  --fg: #1f1e1c;
+  --fg-soft: #5e5c56;
+  --fg-faint: #8f8c84;
+  --accent: #c8603c;
+  --accent-strong: #b0512f;
+  --code-bg: #f0eee6;
+}
+
+/*
+ * Dark palette: follows prefers-color-scheme unless the visitor picked a theme;
+ * a visitor's choice in the page sets data-theme on <html> instead.
+ */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) {
+    --canvas: #1f1e1c;
+    --surface: #262624;
+    --muted: #31302d;
+    --line: #393834;
+    --line-strong: #4d4b46;
+    --fg: #f3f1ea;
+    --fg-soft: #c2c0b6;
+    --fg-faint: #8f8c84;
+    --accent: #d97757;
+    --accent-strong: #e38b6d;
+    --code-bg: #1c1b19;
+  }
+}
+
+:root[data-theme='dark'] {
+  color-scheme: dark;
+  --canvas: #1f1e1c;
+  --surface: #262624;
+  --muted: #31302d;
+  --line: #393834;
+  --line-strong: #4d4b46;
+  --fg: #f3f1ea;
+  --fg-soft: #c2c0b6;
+  --fg-faint: #8f8c84;
+  --accent: #d97757;
+  --accent-strong: #e38b6d;
+  --code-bg: #1c1b19;
+}
+
+:root[data-theme='light'] {
+  color-scheme: light;
+}
+
+@custom-variant dark {
+  @media (prefers-color-scheme: dark) {
+    &:where(:root:not([data-theme='light']) *) {
+      @slot;
+    }
+  }
+  &:where([data-theme='dark'] *) {
+    @slot;
+  }
+}
+
+@theme inline {
+  --color-canvas: var(--canvas);
+  --color-surface: var(--surface);
+  --color-muted: var(--muted);
+  --color-line: var(--line);
+  --color-line-strong: var(--line-strong);
+  --color-fg: var(--fg);
+  --color-fg-soft: var(--fg-soft);
+  --color-fg-faint: var(--fg-faint);
+  --color-accent: var(--accent);
+  --color-accent-strong: var(--accent-strong);
+  --color-code: var(--code-bg);
+  --font-sans:
+    system-ui, -apple-system, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei',
+    sans-serif;
+  --font-mono: ui-monospace, 'SF Mono', 'Cascadia Code', Menlo, Consolas, monospace;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  background: var(--surface);
+  color: var(--fg);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+  overflow: hidden;
+}
+
+::selection {
+  background: color-mix(in oklab, var(--accent) 25%, transparent);
+}
+
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--line-strong) transparent;
+}
+
+/* ── Markdown ─────────────────────────────────────────────── */
+.md {
+  font-size: 15px;
+  line-height: 1.75;
+  overflow-wrap: anywhere;
+}
+.md > :first-child {
+  margin-top: 0;
+}
+.md > :last-child {
+  margin-bottom: 0;
+}
+.md p,
+.md ul,
+.md ol,
+.md blockquote,
+.md table,
+.md .code-block {
+  margin: 0.75em 0;
+}
+.md h1,
+.md h2,
+.md h3,
+.md h4 {
+  font-weight: 600;
+  line-height: 1.35;
+  margin: 1.4em 0 0.6em;
+}
+.md h1 {
+  font-size: 1.45em;
+}
+.md h2 {
+  font-size: 1.25em;
+}
+.md h3 {
+  font-size: 1.1em;
+}
+.md ul {
+  list-style: disc;
+  padding-left: 1.5em;
+}
+.md ol {
+  list-style: decimal;
+  padding-left: 1.5em;
+}
+.md li {
+  margin: 0.25em 0;
+}
+.md li > ul,
+.md li > ol {
+  margin: 0.25em 0;
+}
+.md a {
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.md blockquote {
+  border-left: 3px solid var(--line-strong);
+  padding-left: 1em;
+  color: var(--fg-soft);
+}
+.md hr {
+  border: 0;
+  border-top: 1px solid var(--line);
+  margin: 1.5em 0;
+}
+.md table {
+  border-collapse: collapse;
+  display: block;
+  overflow-x: auto;
+  font-size: 0.92em;
+}
+.md th,
+.md td {
+  border: 1px solid var(--line);
+  padding: 0.4em 0.75em;
+  text-align: left;
+}
+.md th {
+  background: var(--muted);
+  font-weight: 600;
+}
+.md :not(pre) > code {
+  font-family: var(--font-mono);
+  font-size: 0.88em;
+  background: var(--muted);
+  border-radius: 5px;
+  padding: 0.12em 0.38em;
+}
+.md pre {
+  margin: 0;
+  overflow-x: auto;
+  padding: 0.9em 1em;
+  font-family: var(--font-mono);
+  font-size: 13px;
+  line-height: 1.6;
+}
+.md img {
+  max-width: 100%;
+  border-radius: 8px;
+}
+
+/* ── Syntax highlighting (highlight.js classes) ───────────── */
+.hljs-comment,
+.hljs-quote {
+  color: #8a8a83;
+  font-style: italic;
+}
+.hljs-keyword,
+.hljs-selector-tag,
+.hljs-literal,
+.hljs-section,
+.hljs-link {
+  color: #a43ea8;
+}
+.hljs-string,
+.hljs-title.class_,
+.hljs-addition {
+  color: #3a7d2c;
+}
+.hljs-number,
+.hljs-symbol,
+.hljs-bullet,
+.hljs-variable.constant_ {
+  color: #b5602a;
+}
+.hljs-title,
+.hljs-title.function_,
+.hljs-name {
+  color: #2f62c9;
+}
+.hljs-attr,
+.hljs-attribute,
+.hljs-property,
+.hljs-type,
+.hljs-built_in {
+  color: #9a6a12;
+}
+.hljs-deletion {
+  color: #c0392b;
+}
+.hljs-meta {
+  color: #7a7a74;
+}
+@media (prefers-color-scheme: dark) {
+  .hljs-keyword,
+  .hljs-selector-tag,
+  .hljs-literal,
+  .hljs-section,
+  .hljs-link {
+    color: #d68be0;
+  }
+  .hljs-string,
+  .hljs-title.class_,
+  .hljs-addition {
+    color: #9ed27a;
+  }
+  .hljs-number,
+  .hljs-symbol,
+  .hljs-bullet,
+  .hljs-variable.constant_ {
+    color: #f0a46c;
+  }
+  .hljs-title,
+  .hljs-title.function_,
+  .hljs-name {
+    color: #79a9f5;
+  }
+  .hljs-attr,
+  .hljs-attribute,
+  .hljs-property,
+  .hljs-type,
+  .hljs-built_in {
+    color: #e5c07b;
+  }
+  .hljs-deletion {
+    color: #f07a6c;
+  }
+}
+
+/* Blinking caret while a reply streams. */
+.streaming .md > :last-child:not(.code-block)::after,
+.streaming-caret::after {
+  content: '';
+  display: inline-block;
+  width: 0.5em;
+  height: 1em;
+  margin-left: 2px;
+  vertical-align: text-bottom;
+  background: var(--fg-soft);
+  animation: caret 1s steps(2) infinite;
+}
+@keyframes caret {
+  50% {
+    opacity: 0;
+  }
+}
+
+/* ── App chrome ───────────────────────────────────────────── */
+.spin {
+  animation: spin 1s linear infinite;
+}
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+.pulse-soft {
+  animation: pulse-soft 1.6s ease-in-out infinite;
+}
+@keyframes pulse-soft {
+  50% {
+    opacity: 0.45;
+  }
+}
+textarea {
+  field-sizing: content;
+}

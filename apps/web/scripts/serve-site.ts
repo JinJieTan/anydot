@@ -6,7 +6,6 @@
 import { readFile, stat } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { extname, join, normalize } from 'node:path'
-import { ARTIFACT_CSP } from '../src/artifact-csp.ts'
 
 const SITE = join(import.meta.dirname, '../../site')
 const APP = join(import.meta.dirname, '../dist')
@@ -37,7 +36,6 @@ createServer(async (req, res) => {
     const headers: Record<string, string> = {
       'Content-Type': TYPES[extname(file)] ?? 'application/octet-stream',
     }
-    if (path === '/artifact.html') headers['Content-Security-Policy'] = ARTIFACT_CSP
     if (path === '/sw.js') headers['Cache-Control'] = 'no-cache'
     res.writeHead(200, headers).end(await readFile(file))
   } catch {

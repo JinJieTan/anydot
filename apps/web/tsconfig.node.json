@@ -5,5 +5,5 @@
     "types": ["node"],
     "allowImportingTsExtensions": true
   },
-  "include": ["vite.config.ts", "src/artifact-csp.ts", "scripts"]
+  "include": ["vite.config.ts", "scripts"]
 }

@@ -2,7 +2,7 @@
   "extends": "../../tsconfig.base.json",
   "compilerOptions": {
     "lib": ["ES2023", "WebWorker"],
-    "types": ["vite/client", "node"]
+    "types": []
   },
-  "include": ["src/backend", "src/sw.ts", "src/protocol.ts"]
+  "include": ["src/sw.ts"]
 }
