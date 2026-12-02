@@ -315,7 +315,8 @@ export class DefaultLlm {
     const catalog = this.opts.catalog && !this.opts.catalog.empty ? this.opts.catalog : null
     if (!c.enabled || (!catalog && (!c.baseUrl || !c.apiKey)))
       return fail(503, '默认服务暂未开放，请添加自己的服务商')
-    if (!c.allowDesktop && !this.fromWeb(req))
+    // A signed-in desktop (device token) or browser is let in; anonymous use follows the web-only rule.
+    if (!c.allowDesktop && !this.fromWeb(req) && !this.opts.users?.currentUser(req))
       return fail(403, '默认服务目前只在网页版 anydot.app 开放，请在设置里添加自己的服务商')
     if (url.pathname === '/llm/redeem') return this.redeem(req, ip, fail, res)
     const sub = url.pathname.startsWith(`${prefix}/`) ? url.pathname.slice(prefix.length) : ''

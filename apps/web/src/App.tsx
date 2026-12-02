@@ -18,6 +18,7 @@ import { api, type Conversation } from './lib/api'
 import { chatPath, useRoute } from './lib/route'
 import { errorText, useApp } from './store'
 import { ChatView } from './views/ChatView'
+import { DesktopAuthorize } from './views/DesktopAuthorize'
 import { ImagesView } from './views/ImagesView'
 
 function useTheme() {
@@ -83,12 +84,18 @@ export function App() {
   let body
   if (account === undefined || !configLoaded) body = <div className="h-full" />
   else if (!account) body = <AuthCard config={config} />
+  else if (route.name === 'desktop')
+    body = <DesktopAuthorize port={route.port} state={route.state} />
   else
     body = (
       <div className="flex h-full">
         <Sidebar route={route} />
         <main className="min-w-0 flex-1">
-          {route.name === 'images' ? <ImagesView /> : <ChatView id={route.id} />}
+          {route.name === 'images' ? (
+            <ImagesView />
+          ) : (
+            <ChatView id={route.name === 'chat' ? route.id : null} />
+          )}
         </main>
       </div>
     )

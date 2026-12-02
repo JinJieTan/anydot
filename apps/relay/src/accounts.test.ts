@@ -609,6 +609,70 @@ describe('accounts over HTTP', () => {
     expect((await a('GET', '/web/conversations')).body.conversations).toEqual([])
   })
 
+  it('lets a desktop use the default provider with a device token from a signed-in browser', async () => {
+    const upstream: typeof fetch = async () =>
+      new Response(
+        'data: {"choices":[{"delta":{"content":"hi"}}]}\n\n' +
+          'data: {"choices":[],"usage":{"prompt_tokens":1000,"completion_tokens":0}}\n\ndata: [DONE]\n\n',
+        { headers: { 'content-type': 'text/event-stream' } },
+      )
+    const { admin, browser, register, r } = await setupRelay(upstream)
+    const ch = (
+      await admin('POST', '/channels', {
+        name: 'gw',
+        baseUrl: 'https://a.example.com',
+        apiKey: 'sk-a',
+      })
+    ).body.channels[0].id
+    await admin('POST', '/models', { id: 'smart', channelId: ch, inPrice: 1 })
+    await admin('PUT', '/default-llm', { enabled: true })
+
+    const web = browser()
+    await register(web, 'desk@qq.com')
+    // Minting needs the browser login, not another token.
+    const minted = await web('POST', '/account/device-token', { name: 'MacBook' })
+    expect(minted.status).toBe(200)
+    const token = minted.body.token as string
+    expect(token).toMatch(/^adt_/)
+
+    // The desktop is a plain HTTP client: no cookie, no Origin.
+    const desk = (method: string, path: string, body?: unknown, auth = `Bearer ${token}`) =>
+      fetch(`${r.url}${path}`, {
+        method,
+        headers: { Authorization: auth, 'Content-Type': 'application/json' },
+        body: body ? JSON.stringify(body) : undefined,
+      })
+    const chat = () => desk('POST', '/llm/v1/chat/completions', { model: 'smart', stream: true })
+    expect((await desk('GET', '/llm/v1/models')).status).toBe(200)
+    expect((await chat()).status).toBe(200)
+    const acct = (await (await desk('GET', '/account')).json()) as Body
+    expect(acct.user.email).toBe('desk@qq.com')
+    expect(acct.entitlement.available).toBe(200_000 - 1)
+    // A device token can't mint more tokens.
+    expect((await desk('POST', '/account/device-token', {})).status).toBe(403)
+    // Without it the desktop is refused like any anonymous script.
+    const anon = await fetch(`${r.url}/llm/v1/chat/completions`, {
+      method: 'POST',
+      body: JSON.stringify({ model: 'smart' }),
+    })
+    expect(anon.status).toBe(403)
+    expect(
+      (
+        await desk(
+          'POST',
+          '/llm/v1/chat/completions',
+          { model: 'smart' },
+          'Bearer adt_nope0000000000000000',
+        )
+      ).status,
+    ).toBe(403)
+
+    // Logging out of the desktop ends that token only.
+    expect((await desk('DELETE', '/account/device-token')).status).toBe(200)
+    expect((await desk('GET', '/account')).status).toBe(401)
+    expect((await web('GET', '/account')).status).toBe(200)
+  })
+
   it('redeems a code into the account once', async () => {
     const { admin, browser, register } = await setupRelay()
     const made = await admin('POST', '/redeem-codes', { quota: 5000, count: 1 })

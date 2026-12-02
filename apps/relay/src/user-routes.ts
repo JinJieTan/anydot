@@ -1,6 +1,13 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { AccountSettingsStore } from './account-settings'
-import { Accounts, hashPassword, weakPassword, type CodePurpose, type UserRow } from './accounts'
+import {
+  Accounts,
+  DEVICE_DAYS,
+  hashPassword,
+  weakPassword,
+  type CodePurpose,
+  type UserRow,
+} from './accounts'
 import { readJson } from './admin'
 import type { Billing, Plan } from './billing'
 import { fromMinor } from './billing'
@@ -146,7 +153,15 @@ export function createUserRoutes(d: UserRoutesDeps) {
     return local(origin) && (!ours.length || ours.every(local))
   }
 
+  /** The token of a desktop login (`Authorization: Bearer adt_…`), without its prefix. */
+  function deviceToken(req: IncomingMessage): string | null {
+    const m = /^Bearer adt_([\w-]{20,80})$/.exec(req.headers.authorization ?? '')
+    return m ? m[1]! : null
+  }
+
   function currentUser(req: IncomingMessage): UserRow | null {
+    const device = deviceToken(req)
+    if (device) return accounts.session(device, DEVICE_DAYS)
     return accounts.session(cookies(req)[SESSION_COOKIE] ?? null, cfg().auth.sessionDays)
   }
 
@@ -499,6 +514,25 @@ export function createUserRoutes(d: UserRoutesDeps) {
     }
 
     if (route === 'GET /account') return json(200, view(user))
+
+    // A desktop logs in through the browser: the signed-in web page hands it a token.
+    if (route === 'POST /account/device-token') {
+      if (deviceToken(req)) return error(403, '请在网页上登录后再授权桌面端')
+      const name = str('name').trim().slice(0, 40) || '桌面端'
+      const token = accounts.startDevice(user.id, {
+        ip,
+        ua: String(req.headers['user-agent'] ?? ''),
+        name,
+      })
+      accounts.event('device-login', true, { userId: user.id, email: user.email, ip, detail: name })
+      return json(200, { token: `adt_${token}` })
+    }
+    if (route === 'DELETE /account/device-token') {
+      const t = deviceToken(req)
+      if (!t) return error(400, '没有可注销的桌面端登录')
+      accounts.endSession(t)
+      return json(200, {})
+    }
 
     if (route === 'POST /account/logout-all') {
       accounts.endAllSessions(user.id, cookies(req)[SESSION_COOKIE])

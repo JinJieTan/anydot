@@ -55,6 +55,8 @@ const LOCK_AFTER = 5
 const LOCK_BASE = 15 * 60_000
 const LOCK_MAX = 24 * 60 * 60_000
 /** Sessions refresh their expiry at most this often. */
+/** How long a desktop login lasts without use. */
+export const DEVICE_DAYS = 365
 const TOUCH_EVERY = 60 * 60_000
 
 export const sha256 = (s: string) => createHash('sha256').update(s).digest('hex')
@@ -277,6 +279,22 @@ export class Accounts {
       this.db.prepare('UPDATE users SET last_seen_at = ? WHERE id = ?').run(now, user.id)
     }
     return user
+  }
+
+  /** Desktop logins: a long-lived session, kept apart by its method; at most `max` per user. */
+  startDevice(userId: number, meta: { ip: string; ua: string; name: string }, max = 10): string {
+    const token = this.startSession(userId, DEVICE_DAYS, {
+      ip: meta.ip,
+      ua: meta.ua,
+      method: `desktop:${meta.name.slice(0, 40)}`,
+    })
+    this.db
+      .prepare(
+        `DELETE FROM sessions WHERE user_id = ? AND method LIKE 'desktop:%' AND id_hash NOT IN (
+           SELECT id_hash FROM sessions WHERE user_id = ? AND method LIKE 'desktop:%' ORDER BY created_at DESC LIMIT ?)`,
+      )
+      .run(userId, userId, max)
+    return token
   }
 
   endSession(token: string) {
