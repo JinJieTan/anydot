@@ -4,8 +4,8 @@ import { defineConfig, type Connect, type Plugin } from 'vite'
 import desktop from '../desktop/package.json' with { type: 'json' }
 import { ARTIFACT_CSP } from './src/artifact-csp'
 
-// Served next to the landing page at anydot.app/app/; override with VITE_BASE when hosting elsewhere.
-const base = process.env.VITE_BASE ?? '/app/'
+// Served at the root of anydot.app (the old landing page moved to /about/); override with VITE_BASE when hosting elsewhere.
+const base = process.env.VITE_BASE ?? '/'
 
 /**
  * Dev server stand-ins for what nginx does in production (see README.md):
@@ -43,7 +43,7 @@ export default defineConfig({
     rollupOptions: {
       input: { index: 'index.html', sw: 'src/sw.ts' },
       output: {
-        // The service worker needs a fixed URL at the app root to control all of /app/.
+        // The service worker needs a fixed URL at the app root to control the whole app.
         entryFileNames: (chunk) => (chunk.name === 'sw' ? 'sw.js' : 'assets/[name]-[hash].js'),
       },
     },

@@ -82,6 +82,11 @@ async function registerServiceWorker(): Promise<boolean> {
       scope: BASE,
       type: import.meta.env.DEV ? 'module' : 'classic',
     })
+    // The app used to live at /app/; that worker would keep running for /app/ URLs.
+    void navigator.serviceWorker.getRegistrations().then((regs) => {
+      const ours = new URL(BASE, location.href).href
+      for (const r of regs) if (r.scope !== ours && r.scope.endsWith('/app/')) void r.unregister()
+    })
     if (!navigator.serviceWorker.controller) {
       // First visit: the worker claims this page once it activates.
       await new Promise<void>((resolve) => {

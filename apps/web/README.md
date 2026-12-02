@@ -27,7 +27,7 @@
 pnpm --filter @aitech/web dev
 ```
 
-打开 http://localhost:5173/app/ 。没有 Key 可以先起模拟网关（`pnpm --filter @aitech/core mock`），服务商填它打印的地址和 `sk-test`。
+打开 http://localhost:5173/ 。没有 Key 可以先起模拟网关（`pnpm --filter @aitech/core mock`），服务商填它打印的地址和 `sk-test`。
 
 手机宽度（< 768px）下侧栏变成抽屉、Artifacts 全屏显示；桌面端窗口最小 860px，不受影响。设置 → 通用里的“关闭页面后忘记 Key”适合公用电脑。
 
@@ -39,14 +39,24 @@ pnpm --filter @aitech/web dev
 pnpm --filter @aitech/web build
 ```
 
-把 `apps/web/dist/` 放到 anydot.app 服务器的 `/var/www/anydot.app/app/`。nginx 需要两条额外规则：
+网页版就是 anydot.app 的首页：把 `apps/web/dist/` 放到服务器的 `/var/www/anydot.app/`，原来的介绍页（`apps/site`）放到 `/var/www/anydot.app/about/`，顶部导航的「关于」指向它。`pnpm --filter @aitech/web preview:site` 按这个布局在本地预览。nginx 需要这些规则：
 
 ```nginx
-location = /app/artifact.html {
+# 旧地址 /app/ 跳回首页；页面加载后会注销旧的 /app/ Service Worker
+location ^~ /app/ {
+    return 301 /;
+}
+location = /app {
+    return 301 /;
+}
+location = /artifact.html {
     # 与 src/artifact-csp.ts 保持一致：模型生成的页面在不透明 origin 里运行，不能联网
     add_header Content-Security-Policy "default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' https: blob:; style-src 'unsafe-inline' https:; img-src data: blob: https:; font-src data: https:; media-src data: blob: https:; connect-src 'none'; sandbox allow-scripts allow-popups allow-forms allow-modals" always;
 }
-location = /app/sw.js {
+location = /sw.js {
+    add_header Cache-Control "no-cache" always;
+}
+location = /index.html {
     add_header Cache-Control "no-cache" always;
 }
 ```

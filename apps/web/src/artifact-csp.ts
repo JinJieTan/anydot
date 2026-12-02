@@ -4,7 +4,7 @@
  * no network requests), plus `sandbox`: the page gets an opaque origin even
  * when opened in its own tab, so it can never read the app's storage or keys.
  *
- * nginx must send the same header for /app/artifact.html (see README.md).
+ * nginx must send the same header for /artifact.html (see README.md).
  */
 export const ARTIFACT_CSP = [
   "default-src 'none'",

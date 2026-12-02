@@ -293,7 +293,7 @@ export class DefaultLlm {
     if (!c.enabled || !c.baseUrl || !c.apiKey)
       return fail(503, '默认服务暂未开放，请添加自己的服务商')
     if (!c.allowDesktop && !this.fromWeb(req))
-      return fail(403, '默认服务目前只在网页版 anydot.app/app 开放，请在设置里添加自己的服务商')
+      return fail(403, '默认服务目前只在网页版 anydot.app 开放，请在设置里添加自己的服务商')
     if (url.pathname === '/llm/redeem') return this.redeem(req, ip, fail, res)
     const sub = url.pathname.startsWith(`${prefix}/`) ? url.pathname.slice(prefix.length) : ''
     if (!ALLOWED.some((r) => r.test(sub))) return fail(404, 'not found')

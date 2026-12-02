@@ -2,6 +2,7 @@ import clsx from 'clsx'
 import { Folder, FolderOpen, GitBranch, GitCompare, Settings2 } from 'lucide-react'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { Attachment, ConversationDTO, PermissionMode, Rpc } from '../../../shared/ipc'
+import { AboutLink } from '../components/AboutLink'
 import { Composer } from '../components/Composer'
 import { AssistantMessage, UserMessage } from '../components/Message'
 import { RedeemButton } from '../components/Redeem'
@@ -151,7 +152,8 @@ export function ChatView() {
     const noProviders = providers.length === 0
     return (
       <div className="flex h-full flex-col">
-        <div className="drag flex h-12 shrink-0 items-center justify-end px-4">
+        <div className="drag flex h-12 shrink-0 items-center justify-end gap-2 px-4">
+          {isWeb && <AboutLink />}
           {isWeb && <RedeemButton />}
         </div>
         <div className="flex flex-1 flex-col items-center justify-center px-6 pb-24 max-md:px-3">
@@ -290,6 +292,7 @@ export function ChatView() {
             </IconButton>
           )
         )}
+        {isWeb && <AboutLink />}
         {isWeb && <RedeemButton />}
         <IconButton label="对话设置" onClick={() => setShowSettings(true)}>
           <Settings2 className="size-4" />

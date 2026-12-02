@@ -1,7 +1,7 @@
 /**
- * Preview anydot.app as deployed: the landing page (apps/site) at / and this
- * app's build (dist/) at /app/, with the headers nginx adds (see README.md).
- * Run `pnpm --filter @aitech/web build` first.
+ * Preview anydot.app as deployed: this app's build (dist/) at /, the old
+ * landing page (apps/site) at /about/, /app/ redirected to /, with the
+ * headers nginx adds (see README.md). Run `pnpm --filter @aitech/web build` first.
  */
 import { readFile, stat } from 'node:fs/promises'
 import { createServer } from 'node:http'
@@ -25,18 +25,20 @@ const TYPES: Record<string, string> = {
 
 createServer(async (req, res) => {
   const path = decodeURIComponent(new URL(req.url ?? '/', 'http://localhost').pathname)
-  if (path === '/app') return void res.writeHead(301, { Location: '/app/' }).end()
-  const inApp = path.startsWith('/app/')
-  let rel = normalize(inApp ? path.slice('/app'.length) : path).replace(/^(\.\.[/\\])+/, '')
+  if (path === '/app' || path.startsWith('/app/'))
+    return void res.writeHead(301, { Location: '/' }).end()
+  if (path === '/about') return void res.writeHead(301, { Location: '/about/' }).end()
+  const inSite = path.startsWith('/about/')
+  let rel = normalize(inSite ? path.slice('/about'.length) : path).replace(/^(\.\.[/\\])+/, '')
   if (rel.endsWith('/')) rel += 'index.html'
-  const file = join(inApp ? APP : SITE, rel)
+  const file = join(inSite ? SITE : APP, rel)
   try {
     if (!(await stat(file)).isFile()) throw new Error('not a file')
     const headers: Record<string, string> = {
       'Content-Type': TYPES[extname(file)] ?? 'application/octet-stream',
     }
-    if (path === '/app/artifact.html') headers['Content-Security-Policy'] = ARTIFACT_CSP
-    if (path === '/app/sw.js') headers['Cache-Control'] = 'no-cache'
+    if (path === '/artifact.html') headers['Content-Security-Policy'] = ARTIFACT_CSP
+    if (path === '/sw.js') headers['Cache-Control'] = 'no-cache'
     res.writeHead(200, headers).end(await readFile(file))
   } catch {
     res.writeHead(404).end('not found')
