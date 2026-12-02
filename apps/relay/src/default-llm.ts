@@ -126,6 +126,12 @@ export class DefaultLlm {
     this.codes = new RedeemCodes(dataDir)
   }
 
+  /** What the web API needs: whether the service is on and its per-request token caps. */
+  limits() {
+    const { enabled, maxInputTokens, maxOutputTokens } = this.config
+    return { enabled, maxInputTokens, maxOutputTokens }
+  }
+
   state(): DefaultLlmState {
     this.rollDay()
     const { apiKey, ...rest } = this.config

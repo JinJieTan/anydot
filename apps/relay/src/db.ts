@@ -217,6 +217,70 @@ const MIGRATIONS = [
   /* 3: points charged per request */ `
   ALTER TABLE usage_log ADD COLUMN points INTEGER NOT NULL DEFAULT 0;
   `,
+  /* 4: the web app's online data: conversations, messages, media, generation jobs */ `
+  CREATE TABLE conversations (
+    id TEXT PRIMARY KEY,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    title TEXT NOT NULL DEFAULT '',
+    model_id TEXT NOT NULL DEFAULT '',
+    pinned INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+  );
+  CREATE INDEX conversations_user ON conversations(user_id, updated_at);
+
+  CREATE TABLE messages (
+    id TEXT PRIMARY KEY,
+    conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+    role TEXT NOT NULL CHECK (role IN ('user', 'assistant')),
+    text TEXT NOT NULL DEFAULT '',
+    thinking TEXT NOT NULL DEFAULT '',
+    -- JSON array of media ids (images the user attached).
+    media TEXT NOT NULL DEFAULT '[]',
+    model_id TEXT NOT NULL DEFAULT '',
+    input_tokens INTEGER NOT NULL DEFAULT 0,
+    output_tokens INTEGER NOT NULL DEFAULT 0,
+    points INTEGER NOT NULL DEFAULT 0,
+    -- streaming | done | stopped | error
+    status TEXT NOT NULL DEFAULT 'done',
+    error TEXT NOT NULL DEFAULT '',
+    created_at INTEGER NOT NULL
+  );
+  CREATE INDEX messages_conversation ON messages(conversation_id, created_at);
+
+  -- Files in object storage (R2) or on disk: uploads and generated images/videos.
+  CREATE TABLE media (
+    id TEXT PRIMARY KEY,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    kind TEXT NOT NULL CHECK (kind IN ('upload', 'image', 'video')),
+    mime TEXT NOT NULL,
+    size INTEGER NOT NULL,
+    storage_key TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    -- 0 = kept until the user deletes it.
+    expires_at INTEGER NOT NULL DEFAULT 0
+  );
+  CREATE INDEX media_user ON media(user_id, created_at);
+  CREATE INDEX media_expires ON media(expires_at);
+
+  CREATE TABLE generations (
+    id TEXT PRIMARY KEY,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    kind TEXT NOT NULL CHECK (kind IN ('image', 'video')),
+    model_id TEXT NOT NULL,
+    prompt TEXT NOT NULL,
+    params TEXT NOT NULL DEFAULT '{}',
+    -- running | done | error
+    status TEXT NOT NULL,
+    -- JSON array of media ids.
+    media TEXT NOT NULL DEFAULT '[]',
+    points INTEGER NOT NULL DEFAULT 0,
+    error TEXT NOT NULL DEFAULT '',
+    created_at INTEGER NOT NULL,
+    finished_at INTEGER
+  );
+  CREATE INDEX generations_user ON generations(user_id, created_at);
+  `,
 ]
 
 /** Opens (or creates) anydot.db in `dataDir`; ':memory:' for tests. */

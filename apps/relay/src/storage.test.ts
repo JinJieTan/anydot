@@ -1,0 +1,82 @@
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { describe, expect, it } from 'vitest'
+import { ACCOUNT_DEFAULTS } from './account-settings'
+import { createStorage, S3Storage } from './storage'
+
+describe('S3 storage', () => {
+  const cfg = {
+    endpoint: 'https://acct.r2.cloudflarestorage.com',
+    bucket: 'media',
+    accessKeyId: 'AKID',
+    secretAccessKey: 'secret',
+  }
+
+  it('signs path-style requests with SigV4', () => {
+    const s3 = new S3Storage(cfg, fetch, () => new Date('2026-12-02T10:20:30.000Z'))
+    const { url, headers } = s3.sign('PUT', '1/a b.png', new Uint8Array([1]), 'image/png')
+    expect(url).toBe('https://acct.r2.cloudflarestorage.com/media/1/a%20b.png')
+    expect(headers['x-amz-date']).toBe('20261202T102030Z')
+    expect(headers.authorization).toMatch(
+      /^AWS4-HMAC-SHA256 Credential=AKID\/20261202\/auto\/s3\/aws4_request, SignedHeaders=content-type;host;x-amz-content-sha256;x-amz-date, Signature=[0-9a-f]{64}$/,
+    )
+    // Deterministic, and sensitive to the secret.
+    const again = new S3Storage(cfg, fetch, () => new Date('2026-12-02T10:20:30.000Z'))
+    expect(
+      again.sign('PUT', '1/a b.png', new Uint8Array([1]), 'image/png').headers.authorization,
+    ).toBe(headers.authorization)
+    const other = new S3Storage(
+      { ...cfg, secretAccessKey: 'x' },
+      fetch,
+      () => new Date('2026-12-02T10:20:30.000Z'),
+    )
+    expect(
+      other.sign('PUT', '1/a b.png', new Uint8Array([1]), 'image/png').headers.authorization,
+    ).not.toBe(headers.authorization)
+  })
+
+  it('puts, gets and deletes through fetch', async () => {
+    const calls: string[] = []
+    const store = new Map<string, Buffer>()
+    const fake = (async (input: string, init: RequestInit) => {
+      calls.push(`${init.method} ${input}`)
+      if (init.method === 'PUT') store.set(input, Buffer.from(init.body as Uint8Array))
+      if (init.method === 'DELETE') store.delete(input)
+      const body = store.get(input)
+      return init.method === 'GET'
+        ? body
+          ? new Response(new Uint8Array(body))
+          : new Response('', { status: 404 })
+        : new Response('', { status: 200 })
+    }) as unknown as typeof fetch
+    const s3 = new S3Storage(cfg, fake)
+    await s3.put('k.png', new Uint8Array([9, 8]), 'image/png')
+    expect([...(await s3.get('k.png'))]).toEqual([9, 8])
+    await s3.delete('k.png')
+    await expect(s3.get('k.png')).rejects.toThrow(/404/)
+    expect(calls[0]).toBe('PUT https://acct.r2.cloudflarestorage.com/media/k.png')
+  })
+})
+
+describe('storage selection', () => {
+  it('keeps files readable after the setting changes', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'relay-media-'))
+    try {
+      let media = { ...ACCOUNT_DEFAULTS.media }
+      const files = createStorage(dir, () => media)
+      const ref = await files.put('1/a.png', new Uint8Array([1, 2, 3]), 'image/png')
+      expect(ref).toBe('local:1/a.png')
+      // Switched to R2 without credentials: new files fail, old ones still read.
+      media = { ...media, driver: 'r2' }
+      await expect(files.put('1/b.png', new Uint8Array([1]), 'image/png')).rejects.toThrow(/R2/)
+      expect([...(await files.get(ref))]).toEqual([1, 2, 3])
+      await files.delete(ref)
+      await expect(files.get(ref)).rejects.toThrow()
+      // Keys cannot climb out of the folder.
+      await expect(files.get('local:../secret')).rejects.toThrow()
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+})

@@ -143,7 +143,7 @@ export class Catalog {
       try {
         baseUrl = normalizeLlmBaseUrl(String(input.baseUrl))
       } catch (err) {
-        throw new Error(`渠道地址无效：${(err as Error).message}`)
+        throw new Error(`渠道地址无效：${(err as Error).message}`, { cause: err })
       }
     }
     if (!baseUrl) throw new Error('请填写渠道地址')

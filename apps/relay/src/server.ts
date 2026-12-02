@@ -27,6 +27,8 @@ import { smtpMailer, type Mailer } from './mailer'
 import { Payments } from './payments'
 import { UsageLog } from './usage-log'
 import { createUserRoutes, publicPlan } from './user-routes'
+import { createStorage } from './storage'
+import { createWebApi } from './web-api'
 import { createAdmin, readJson } from './admin'
 import { DefaultLlm } from './default-llm'
 import { clientIp as resolveClientIp, trustedProxies } from './client-ip'
@@ -135,10 +137,13 @@ export async function startRelay(
   }
   const payments = new Payments(db, billing, () => accountSettings.get(), appUrl, opts.fetch, log)
   const mailer = opts.mailer ?? smtpMailer(() => accountSettings.get().smtp)
+  /** Set once the web API exists (below); housekeeping first runs before that. */
+  let pruneMedia: () => Promise<unknown> = async () => 0
   const housekeeping = () => {
     try {
       accounts.pruneSessions()
       usage.prune(accountSettings.get().usageRetentionDays)
+      void pruneMedia().catch((err: unknown) => log('media prune failed:', (err as Error).message))
     } catch (err) {
       log('housekeeping failed:', (err as Error).message)
     }
@@ -183,6 +188,20 @@ export async function startRelay(
     fetch: opts.fetch,
     log,
   })
+  const webApi = createWebApi({
+    db,
+    billing,
+    catalog,
+    usage,
+    settings: accountSettings,
+    files: createStorage(config.dataDir, () => accountSettings.get().media, opts.fetch),
+    currentUser: (req) => userRoutes!.currentUser(req),
+    sameOrigin: (req) => userRoutes!.sameOrigin(req),
+    limits: () => defaultLlm.limits(),
+    fetch: opts.fetch,
+    log,
+  })
+  pruneMedia = webApi.prune
   /** Pairing codes desktops registered, by normalized code. Memory only: they last minutes. */
   const offers = new Map<string, PairingOffer>()
   const lookups = new Map<string, number[]>()
@@ -270,6 +289,7 @@ export async function startRelay(
     }
     if (await admin(req, res, url, clientIp(req))) return
     if (await userRoutes!.handle(req, res, url, clientIp(req))) return
+    if (await webApi.handle(req, res, url, clientIp(req))) return
     if (await defaultLlm.handle(req, res, url, clientIp(req))) return
     if (url.pathname === '/feedback' && req.method === 'POST') {
       let body: Record<string, unknown>

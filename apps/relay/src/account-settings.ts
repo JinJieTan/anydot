@@ -35,6 +35,34 @@ export interface AccountSettings {
     alipay: boolean
     wechat: boolean
   }
+  /** The online web app (conversations, images). */
+  web: {
+    /** Conversations a user may keep. */
+    maxConversations: number
+    /** Characters in one message. */
+    maxMessageChars: number
+    /** Images in one generation request. */
+    maxImagesPerRequest: number
+    /** Generation jobs a user may run at once. */
+    maxRunningJobs: number
+  }
+  /** Where uploads and generated files are stored. */
+  media: {
+    driver: 'local' | 'r2'
+    /** S3-compatible endpoint, e.g. https://<account>.r2.cloudflarestorage.com */
+    endpoint: string
+    bucket: string
+    accessKeyId: string
+    secretAccessKey: string
+    /** Days files are kept; 0 = forever. */
+    retentionDays: number
+    /** Same, for accounts with an active plan. */
+    memberRetentionDays: number
+    /** Megabytes per upload. */
+    maxUploadMB: number
+    /** Megabytes of files per user. */
+    userQuotaMB: number
+  }
   /** The web app's address, for payment and Google login redirects; '' = the relay's origin + '/'. */
   appUrl: string
   /** Days request records are kept. */
@@ -46,6 +74,7 @@ const SECRETS = {
   google: ['clientSecret'],
   smtp: ['pass'],
   stripe: ['secretKey', 'webhookSecret'],
+  media: ['secretAccessKey'],
 } as const
 
 export const ACCOUNT_DEFAULTS: AccountSettings = {
@@ -62,6 +91,23 @@ export const ACCOUNT_DEFAULTS: AccountSettings = {
   google: { clientId: '', clientSecret: '' },
   smtp: { host: '', port: 465, secure: true, user: '', pass: '', from: '' },
   stripe: { secretKey: '', webhookSecret: '', card: true, alipay: true, wechat: true },
+  web: {
+    maxConversations: 500,
+    maxMessageChars: 20_000,
+    maxImagesPerRequest: 4,
+    maxRunningJobs: 3,
+  },
+  media: {
+    driver: 'local',
+    endpoint: '',
+    bucket: '',
+    accessKeyId: '',
+    secretAccessKey: '',
+    retentionDays: 30,
+    memberRetentionDays: 90,
+    maxUploadMB: 8,
+    userQuotaMB: 500,
+  },
   appUrl: '',
   usageRetentionDays: 90,
 }
@@ -100,6 +146,8 @@ export class AccountSettingsStore {
       google: { ...d.google, ...s.google },
       smtp: { ...d.smtp, ...s.smtp },
       stripe: { ...d.stripe, ...s.stripe },
+      web: { ...d.web, ...s.web },
+      media: { ...d.media, ...s.media },
       appUrl: s.appUrl ?? d.appUrl,
       usageRetentionDays: s.usageRetentionDays ?? d.usageRetentionDays,
     }
@@ -185,6 +233,42 @@ export class AccountSettingsStore {
       c.card = bool(p, 'card', c.card)
       c.alipay = bool(p, 'alipay', c.alipay)
       c.wechat = bool(p, 'wechat', c.wechat)
+    }
+    const w = sec('web')
+    if (w) {
+      const c = next.web
+      if (w.maxConversations !== undefined)
+        c.maxConversations = int(w.maxConversations, 1, 100_000, '对话数量上限')
+      if (w.maxMessageChars !== undefined)
+        c.maxMessageChars = int(w.maxMessageChars, 100, 1_000_000, '单条消息字数上限')
+      if (w.maxImagesPerRequest !== undefined)
+        c.maxImagesPerRequest = int(w.maxImagesPerRequest, 1, 10, '单次生成图片数')
+      if (w.maxRunningJobs !== undefined)
+        c.maxRunningJobs = int(w.maxRunningJobs, 1, 20, '同时进行的生成任务数')
+    }
+    const me = sec('media')
+    if (me) {
+      const c = next.media
+      if (me.driver !== undefined) {
+        if (me.driver !== 'local' && me.driver !== 'r2') throw new Error('存储方式无效')
+        c.driver = me.driver
+      }
+      c.endpoint = str(me, 'endpoint', c.endpoint, 300).replace(/\/+$/, '')
+      c.bucket = str(me, 'bucket', c.bucket, 100)
+      c.accessKeyId = str(me, 'accessKeyId', c.accessKeyId, 200)
+      c.secretAccessKey = secret(me, 'secretAccessKey', c.secretAccessKey)
+      if (me.retentionDays !== undefined)
+        c.retentionDays = int(me.retentionDays, 0, 3650, '文件保留天数')
+      if (me.memberRetentionDays !== undefined)
+        c.memberRetentionDays = int(me.memberRetentionDays, 0, 3650, '会员文件保留天数')
+      if (me.maxUploadMB !== undefined) c.maxUploadMB = int(me.maxUploadMB, 1, 100, '单个上传大小')
+      if (me.userQuotaMB !== undefined)
+        c.userQuotaMB = int(me.userQuotaMB, 1, 1_000_000, '每人存储容量')
+      if (c.driver === 'r2') {
+        if (!/^https:\/\//.test(c.endpoint)) throw new Error('R2 的 Endpoint 必须是 https 地址')
+        if (!c.bucket || !c.accessKeyId || !c.secretAccessKey)
+          throw new Error('使用 R2 需要填写 Bucket、Access Key ID 和 Secret Access Key')
+      }
     }
     if (patch.appUrl !== undefined) {
       const s = String(patch.appUrl).trim()

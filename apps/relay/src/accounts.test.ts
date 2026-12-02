@@ -218,7 +218,8 @@ async function setupRelay(upstream?: typeof fetch) {
           ...(ip ? { 'X-Forwarded-For': ip } : {}),
           ...headers,
         },
-        body: body ? JSON.stringify(body) : undefined,
+        body:
+          body instanceof Uint8Array ? (body as BodyInit) : body ? JSON.stringify(body) : undefined,
       })
       for (const c of res.headers.getSetCookie()) {
         const m = /^anydot_session=([^;]*)/.exec(c)
@@ -492,6 +493,120 @@ describe('accounts over HTTP', () => {
       (await u('POST', '/llm/v1/images/generations', { model: 'paint', n: 2, prompt: 'x' })).status,
     ).toBe(402)
     expect(seen.length).toBe(before)
+  })
+
+  it('keeps conversations, uploads and image jobs per account', async () => {
+    const PNG = Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
+      'base64',
+    )
+    const sent: Body[] = []
+    const upstream: typeof fetch = async (input, init) => {
+      const body = JSON.parse(Buffer.from(init!.body as Uint8Array).toString()) as Body
+      sent.push(body)
+      if (String(input).includes('/images/'))
+        return Response.json({ data: [{ b64_json: PNG.toString('base64') }] })
+      return new Response(
+        'data: {"choices":[{"delta":{"reasoning_content":"hmm"}}]}\n\n' +
+          'data: {"choices":[{"delta":{"content":"hel"}}]}\n\n' +
+          'data: {"choices":[{"delta":{"content":"lo"}}]}\n\n' +
+          'data: {"choices":[],"usage":{"prompt_tokens":2000,"completion_tokens":1000}}\n\ndata: [DONE]\n\n',
+        { headers: { 'content-type': 'text/event-stream' } },
+      )
+    }
+    const { admin, browser, register } = await setupRelay(upstream)
+    const ch = (
+      await admin('POST', '/channels', {
+        name: 'gw',
+        baseUrl: 'https://a.example.com',
+        apiKey: 'sk-a',
+      })
+    ).body.channels[0].id
+    await admin('POST', '/models', {
+      id: 'smart',
+      channelId: ch,
+      upstreamModel: 'real',
+      vision: true,
+      inPrice: 1,
+      outPrice: 1,
+    })
+    await admin('POST', '/models', { id: 'paint', kind: 'image', channelId: ch, callPrice: 20 })
+    await admin('PUT', '/default-llm', { enabled: true })
+
+    const a = browser()
+    await register(a, 'a@qq.com')
+    const anon = browser()
+    expect((await anon('GET', '/web/conversations')).status).toBe(401)
+
+    const models = await a('GET', '/web/models')
+    expect(models.body.models.map((m: Body) => m.id)).toEqual(['smart', 'paint'])
+    expect(JSON.stringify(models.body)).not.toMatch(/example\.com|sk-a|real/)
+
+    const conv = (await a('POST', '/web/conversations', { modelId: 'smart' })).body.conversation
+    const sse = await a('POST', `/web/conversations/${conv.id}/chat`, { text: '你好，世界' })
+    expect(sse.status).toBe(200)
+    expect(sse.body.text).toContain('"type":"delta"')
+    expect(sse.body.text).toContain('"type":"done"')
+    // History goes upstream under the channel's model id, capped like the default service.
+    expect(sent[0]).toMatchObject({ model: 'real', stream: true, max_tokens: 15_000 })
+    expect(sent[0]!.messages).toEqual([{ role: 'user', content: '你好，世界' }])
+
+    const got = (await a('GET', `/web/conversations/${conv.id}`)).body
+    expect(got.conversation.title).toBe('你好，世界')
+    expect(got.messages.map((m: Body) => [m.role, m.text, m.status])).toEqual([
+      ['user', '你好，世界', 'done'],
+      ['assistant', 'hello', 'done'],
+    ])
+    // 2000 in + 1000 out at 1 point per 1000 each.
+    expect(got.messages[1].points).toBe(3)
+    expect(got.messages[1].thinking).toBe('hmm')
+    expect((await a('GET', '/account')).body.entitlement.trialTokens).toBe(200_000 - 3)
+
+    // The second turn carries the first; regenerate replaces the reply instead of adding one.
+    await a('POST', `/web/conversations/${conv.id}/chat`, { text: 'again' })
+    expect(sent[1]!.messages).toHaveLength(3)
+    await a('POST', `/web/conversations/${conv.id}/chat`, { regenerate: true })
+    expect(sent[2]!.messages).toHaveLength(3)
+    const after = (await a('GET', `/web/conversations/${conv.id}`)).body
+    expect(after.messages).toHaveLength(4)
+
+    // Another account sees nothing of it.
+    const b = browser()
+    await register(b, 'b@qq.com')
+    expect((await b('GET', `/web/conversations/${conv.id}`)).status).toBe(404)
+    expect((await b('GET', '/web/conversations')).body.conversations).toEqual([])
+    expect((await b('POST', `/web/conversations/${conv.id}/chat`, { text: 'x' })).status).toBe(404)
+
+    // Uploads: images only, content must match, and a vision model gets them as data URLs.
+    const bad = await a('POST', '/web/media', new Uint8Array([1, 2, 3]), {
+      'Content-Type': 'image/png',
+    })
+    expect(bad.status).toBe(400)
+    const up = await a('POST', '/web/media', new Uint8Array(PNG), { 'Content-Type': 'image/png' })
+    expect(up.status).toBe(200)
+    const mid = up.body.media.id as string
+    expect((await b('GET', `/web/media/${mid}`)).status).toBe(404)
+    await a('POST', `/web/conversations/${conv.id}/chat`, { text: 'see', mediaIds: [mid] })
+    const last = sent.at(-1)!.messages.at(-1)
+    expect(last.content[1].image_url.url).toMatch(/^data:image\/png;base64,/)
+
+    // Image generation runs as a job: 202 now, poll for the result, points on completion.
+    const job = await a('POST', '/web/generations', { modelId: 'paint', prompt: 'a cat', n: 1 })
+    expect(job.status).toBe(202)
+    let gen = job.body.generation
+    for (let i = 0; i < 50 && gen.status === 'running'; i++) {
+      await new Promise((r) => setTimeout(r, 20))
+      gen = (await a('GET', `/web/generations/${gen.id}`)).body.generation
+    }
+    expect(gen).toMatchObject({ status: 'done', points: 20 })
+    expect((await a('GET', `/web/media/${gen.media[0]}`)).status).toBe(200)
+    expect((await b('DELETE', `/web/generations/${gen.id}`)).status).toBe(404)
+    expect((await a('DELETE', `/web/generations/${gen.id}`)).status).toBe(200)
+    expect((await a('GET', `/web/media/${gen.media[0]}`)).status).toBe(404)
+
+    // Deleting a conversation removes its messages.
+    expect((await a('DELETE', `/web/conversations/${conv.id}`)).status).toBe(200)
+    expect((await a('GET', '/web/conversations')).body.conversations).toEqual([])
   })
 
   it('redeems a code into the account once', async () => {
