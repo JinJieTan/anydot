@@ -1,3 +1,13 @@
+import {
+  OVERVIEW_STATS,
+  USERS_NAV,
+  USERS_NAV_CONFIG,
+  USERS_NAV_SECURITY,
+  USERS_SCRIPT,
+  USERS_SECTIONS,
+  USERS_STYLE,
+} from './admin-page-users'
+
 /** The relay admin page: one self-contained HTML file, no build step. */
 export const ADMIN_PAGE = /* html */ `<!doctype html>
 <html lang="zh-CN">
@@ -95,6 +105,7 @@ export const ADMIN_PAGE = /* html */ `<!doctype html>
   #toast { position:fixed; right:20px; bottom:20px; max-width:360px; padding:10px 14px; border-radius:10px; background:var(--fg); color:var(--bg); box-shadow:0 6px 24px #0003; opacity:0; transform:translateY(8px); transition:.2s; pointer-events:none; z-index:10; }
   #toast.show { opacity:1; transform:none; }
   #toast.bad { background:var(--warn); color:#fff; }
+${USERS_STYLE}
 </style>
 </head>
 <body>
@@ -135,7 +146,7 @@ export const ADMIN_PAGE = /* html */ `<!doctype html>
     <nav class="nav" id="nav">
       <div class="group">运营</div>
       <a href="#/overview" data-page="overview">概览</a>
-      <a href="#/llm" data-page="llm">默认服务商</a>
+${USERS_NAV}      <a href="#/llm" data-page="llm">默认服务商</a>
       <a href="#/codes" data-page="codes">兑换码<span class="badge" id="navCodes"></span></a>
       <a href="#/feedback" data-page="feedback">用户反馈<span class="badge" id="navFeedback"></span></a>
       <div class="group">接入</div>
@@ -143,10 +154,10 @@ export const ADMIN_PAGE = /* html */ `<!doctype html>
       <a href="#/limits" data-page="limits">限流</a>
       <div class="group">配置</div>
       <a href="#/client" data-page="client">客户端配置</a>
-      <a href="#/system" data-page="system">系统设置</a>
+${USERS_NAV_CONFIG}      <a href="#/system" data-page="system">系统设置</a>
       <div class="group">安全</div>
-      <a href="#/security" data-page="security">登录与安全</a>
-    </nav>
+      <a href="#/security" data-page="security">后台登录</a>
+${USERS_NAV_SECURITY}    </nav>
     <div class="foot">
       <div class="who" id="who"></div>
       <div class="soft" id="version"></div>
@@ -164,7 +175,7 @@ export const ADMIN_PAGE = /* html */ `<!doctype html>
     <div class="content">
 
       <section class="page" data-page="overview" data-title="概览">
-        <div class="stats">
+${OVERVIEW_STATS}        <div class="stats">
           <div class="stat"><b id="sDesktops">0</b><span>在线电脑</span></div>
           <div class="stat"><b id="sMobiles">0</b><span>在线手机</span></div>
           <div class="stat"><b id="sLlmReq">0</b><span>今日默认服务商请求</span></div>
@@ -187,7 +198,7 @@ export const ADMIN_PAGE = /* html */ `<!doctype html>
             <h2>开关</h2>
             <label class="check"><input name="enabled" type="checkbox"><span>开放给网页版用户</span></label>
             <label class="check"><input name="allowDesktop" type="checkbox"><span>同时开放给桌面端<br><span class="soft">桌面端会自动添加「AnyDot 默认」；关闭时只认 anydot.app 网页发来的请求（脚本可以伪装，主要靠次数限制和令牌额度兜底）</span></span></label>
-            <label class="check" style="margin-bottom:0"><input name="requireCode" type="checkbox"><span>必须使用兑换码<br><span class="soft">勾选后没有兑换码的用户不能用默认服务；不勾选时没有兑换码也能按 IP 次数免费用</span></span></label>
+            <label class="check" style="margin-bottom:0"><input name="requireCode" type="checkbox"><span>必须使用兑换码（仅在关闭「必须登录」时有效）<br><span class="soft">勾选后没有兑换码的用户不能用默认服务；不勾选时没有兑换码也能按 IP 次数免费用。开启账号登录后，额度按账号计算，见 用户 和 套餐</span></span></label>
           </div>
           <div class="card">
             <h2>上游</h2>
@@ -209,11 +220,14 @@ export const ADMIN_PAGE = /* html */ `<!doctype html>
       </section>
 
       <section class="page" data-page="codes" data-title="兑换码">
-        <p class="lead soft">用户在网页版右上角输入兑换码后，就用这个码调用默认服务商，每次请求的输入+输出 token 从额度里扣。用码的请求不受“每个 IP 每天”次数限制，每分钟次数按码单独算。停用后立即生效。</p>
+        <p class="lead soft">开启账号登录后，用户在右上角账号里兑换：token 码加到账号的加油包，天数码开通对应套餐的会员；一个码只能被一个账号兑换。以下是关闭登录时的旧方式：用户在网页版右上角输入兑换码后，就用这个码调用默认服务商，每次请求的输入+输出 token 从额度里扣。用码的请求不受“每个 IP 每天”次数限制，每分钟次数按码单独算。停用后立即生效。</p>
         <div class="card">
           <h2>生成兑换码</h2>
           <form id="codeForm" class="grid2">
-            <label class="field"><span>额度（token）</span><input name="quota" type="number" min="1" value="1000000" required></label>
+            <label class="field"><span>类型</span><select name="kind" id="codeKind"><option value="tokens">token 加油包</option><option value="days">会员天数</option></select></label>
+            <label class="field" id="codeQuota"><span>额度（token）</span><input name="quota" type="number" min="1" value="1000000"></label>
+            <label class="field hidden" id="codeDays"><span>天数</span><input name="days" type="number" min="1" value="30"></label>
+            <label class="field hidden" id="codePlan"><span>套餐</span><select name="planId" id="codePlanSel"></select></label>
             <label class="field"><span>生成数量</span><input name="count" type="number" min="1" max="100" value="1" required></label>
             <label class="field" style="grid-column:1/-1"><span>备注（发给谁）</span><input name="label" maxlength="60" placeholder="比如：小王、活动赠送"></label>
             <div style="grid-column:1/-1"><button class="primary">生成</button></div>
@@ -317,7 +331,7 @@ export const ADMIN_PAGE = /* html */ `<!doctype html>
         </div>
       </section>
 
-      <section class="page" data-page="security" data-title="登录与安全">
+      <section class="page" data-page="security" data-title="后台登录">
         <div class="card">
           <h2>Cloudflare Access 免密登录</h2>
           <p class="soft">后台已在 Zero Trust 后面时，中继校验 Cloudflare 加的 <code>Cf-Access-Jwt-Assertion</code>（签名、团队、AUD、有效期），邮箱在下面名单里就直接进入。密码登录始终保留作为后备。团队域名和 AUD 在 Zero Trust → Access → Applications → 这个应用的 Overview 里。</p>
@@ -346,6 +360,7 @@ export const ADMIN_PAGE = /* html */ `<!doctype html>
         </div>
       </section>
 
+${USERS_SECTIONS}
     </div>
   </div>
 </div>
@@ -423,6 +438,7 @@ export const ADMIN_PAGE = /* html */ `<!doctype html>
     $('pageTitle').textContent = cur.dataset.title
     document.title = cur.dataset.title + ' · AnyDot 管理后台'
     document.querySelector('.main').scrollTop = 0
+    onPage(page)
   }
   window.onhashchange = route
 
@@ -591,7 +607,16 @@ export const ADMIN_PAGE = /* html */ `<!doctype html>
         call('DELETE', '/redeem-codes/' + c.code).then(renderCodes).catch(fail)
       }
       var left = Math.max(0, c.quota - c.used)
-      var state = !c.enabled ? '已停用' : left <= 0 ? '额度用完' : c.redeemedAt ? '使用中' : '未兑换'
+      var state = !c.enabled ? '已停用' : c.redeemedBy ? '已兑换到账号 #' + c.redeemedBy : left <= 0 ? '额度用完' : c.redeemedAt ? '使用中' : '未兑换'
+      if (c.kind === 'days') {
+        return el('div', { style: c.enabled ? '' : 'opacity:.6' }, [
+          el('div', { className: 'grow' }, [
+            el('div', {}, [el('code', { textContent: dash(c.code) }), c.label ? '  ' + c.label + '  ' : '  ', el('span', { className: 'pill', textContent: c.redeemedBy ? state : !c.enabled ? '已停用' : '未兑换' })]),
+            el('div', { className: 'soft', textContent: '会员 ' + c.days + ' 天 · 创建于 ' + fmt(c.createdAt) + ' · 兑换 ' + fmt(c.redeemedAt) }),
+          ]),
+          el('div', { className: 'row' }, [toggle, del]),
+        ])
+      }
       return el('div', { style: c.enabled ? '' : 'opacity:.6' }, [
         el('div', { className: 'grow' }, [
           el('div', {}, [el('code', { textContent: dash(c.code) }), c.label ? '  ' + c.label + '  ' : '  ', el('span', { className: 'pill', textContent: state })]),
@@ -669,6 +694,15 @@ export const ADMIN_PAGE = /* html */ `<!doctype html>
       maxOutputTokens: f.maxOutputTokens.value,
     }).then(saved).catch(fail)
   }
+  $('codeKind').onchange = function () {
+    var days = $('codeKind').value === 'days'
+    $('codeQuota').classList.toggle('hidden', days)
+    $('codeDays').classList.toggle('hidden', !days)
+    $('codePlan').classList.toggle('hidden', !days)
+    if (days) call('GET', '/plans').then(function (r) {
+      fill($('codePlanSel'), r.items.map(function (p) { return el('option', { value: p.id, textContent: p.name + (p.active ? '' : '（已下架）') }) }))
+    }).catch(fail)
+  }
   $('codeForm').onsubmit = function (e) {
     e.preventDefault()
     call('POST', '/redeem-codes', fields(e.target)).then(function (r) {
@@ -730,6 +764,8 @@ export const ADMIN_PAGE = /* html */ `<!doctype html>
       toast('管理员账号已更新')
     }).catch(fail)
   }
+
+${USERS_SCRIPT}
 
   // ── start ──
   fetch(api + '/status').then(function (r) { return r.json() }).then(function (st) {

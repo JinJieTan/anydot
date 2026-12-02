@@ -1,0 +1,226 @@
+import { mkdirSync } from 'node:fs'
+import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
+
+export type Db = DatabaseSync
+
+/**
+ * Accounts, billing and request logs, in DATA_DIR/anydot.db. The relay's
+ * older settings stay in their JSON files.
+ *
+ * Times are epoch milliseconds; token amounts are integers.
+ */
+const MIGRATIONS = [
+  /* sql */ `
+  CREATE TABLE users (
+    id INTEGER PRIMARY KEY,
+    email TEXT NOT NULL,
+    -- Canonical address (aliases folded): one account per mailbox.
+    email_key TEXT NOT NULL UNIQUE,
+    password_hash TEXT,
+    google_sub TEXT UNIQUE,
+    name TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'active',
+    note TEXT NOT NULL DEFAULT '',
+    created_at INTEGER NOT NULL,
+    created_ip TEXT NOT NULL DEFAULT '',
+    last_login_at INTEGER,
+    last_seen_at INTEGER,
+    failed_logins INTEGER NOT NULL DEFAULT 0,
+    locked_until INTEGER NOT NULL DEFAULT 0,
+    stripe_customer TEXT UNIQUE,
+    -- Membership: valid while paid_until > now; quota resets every cycle.
+    plan_id TEXT,
+    paid_until INTEGER NOT NULL DEFAULT 0,
+    cycle_end INTEGER NOT NULL DEFAULT 0,
+    cycle_quota INTEGER NOT NULL DEFAULT 0,
+    cycle_used INTEGER NOT NULL DEFAULT 0,
+    trial_tokens INTEGER NOT NULL DEFAULT 0,
+    trial_expires_at INTEGER NOT NULL DEFAULT 0,
+    bonus_tokens INTEGER NOT NULL DEFAULT 0,
+    total_tokens INTEGER NOT NULL DEFAULT 0,
+    total_requests INTEGER NOT NULL DEFAULT 0
+  );
+  CREATE INDEX users_created ON users(created_at);
+
+  CREATE TABLE sessions (
+    id_hash TEXT PRIMARY KEY,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    created_at INTEGER NOT NULL,
+    expires_at INTEGER NOT NULL,
+    last_seen_at INTEGER NOT NULL,
+    ip TEXT NOT NULL DEFAULT '',
+    user_agent TEXT NOT NULL DEFAULT '',
+    method TEXT NOT NULL DEFAULT ''
+  );
+  CREATE INDEX sessions_user ON sessions(user_id);
+
+  CREATE TABLE email_codes (
+    email_key TEXT NOT NULL,
+    purpose TEXT NOT NULL,
+    code_hash TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    expires_at INTEGER NOT NULL,
+    attempts INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (email_key, purpose)
+  );
+
+  CREATE TABLE plans (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    description TEXT NOT NULL DEFAULT '',
+    -- Minor units (分 / cents).
+    price INTEGER NOT NULL,
+    currency TEXT NOT NULL,
+    monthly_tokens INTEGER NOT NULL,
+    models TEXT NOT NULL DEFAULT '[]',
+    active INTEGER NOT NULL DEFAULT 1,
+    sort INTEGER NOT NULL DEFAULT 0,
+    stripe_product TEXT,
+    stripe_price TEXT,
+    -- "price:currency" the Stripe price was made for; a change makes a new one.
+    stripe_price_key TEXT,
+    created_at INTEGER NOT NULL
+  );
+
+  CREATE TABLE subscriptions (
+    id TEXT PRIMARY KEY,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    plan_id TEXT,
+    status TEXT NOT NULL,
+    current_period_end INTEGER NOT NULL DEFAULT 0,
+    cancel_at_period_end INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+  );
+  CREATE INDEX subscriptions_user ON subscriptions(user_id);
+
+  CREATE TABLE payments (
+    id INTEGER PRIMARY KEY,
+    user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    plan_id TEXT,
+    kind TEXT NOT NULL,
+    method TEXT NOT NULL DEFAULT '',
+    amount INTEGER NOT NULL DEFAULT 0,
+    currency TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL,
+    months INTEGER NOT NULL DEFAULT 1,
+    stripe_session TEXT UNIQUE,
+    stripe_invoice TEXT UNIQUE,
+    stripe_payment_intent TEXT,
+    stripe_subscription TEXT,
+    created_at INTEGER NOT NULL,
+    paid_at INTEGER,
+    note TEXT NOT NULL DEFAULT ''
+  );
+  CREATE INDEX payments_user ON payments(user_id);
+  CREATE INDEX payments_created ON payments(created_at);
+  CREATE INDEX payments_intent ON payments(stripe_payment_intent);
+
+  -- Grants and adjustments (not per-request charges, those are in usage_log).
+  CREATE TABLE ledger (
+    id INTEGER PRIMARY KEY,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    at INTEGER NOT NULL,
+    kind TEXT NOT NULL,
+    tokens INTEGER NOT NULL DEFAULT 0,
+    days INTEGER NOT NULL DEFAULT 0,
+    note TEXT NOT NULL DEFAULT ''
+  );
+  CREATE INDEX ledger_user ON ledger(user_id);
+
+  CREATE TABLE usage_log (
+    id INTEGER PRIMARY KEY,
+    user_id INTEGER,
+    at INTEGER NOT NULL,
+    kind TEXT NOT NULL,
+    path TEXT NOT NULL,
+    model TEXT NOT NULL DEFAULT '',
+    status INTEGER NOT NULL,
+    input_tokens INTEGER NOT NULL DEFAULT 0,
+    output_tokens INTEGER NOT NULL DEFAULT 0,
+    duration_ms INTEGER NOT NULL DEFAULT 0,
+    stream INTEGER NOT NULL DEFAULT 0,
+    ip TEXT NOT NULL DEFAULT '',
+    error TEXT NOT NULL DEFAULT ''
+  );
+  CREATE INDEX usage_at ON usage_log(at);
+  CREATE INDEX usage_user_at ON usage_log(user_id, at);
+
+  CREATE TABLE auth_events (
+    id INTEGER PRIMARY KEY,
+    at INTEGER NOT NULL,
+    type TEXT NOT NULL,
+    ok INTEGER NOT NULL,
+    user_id INTEGER,
+    email TEXT NOT NULL DEFAULT '',
+    ip TEXT NOT NULL DEFAULT '',
+    detail TEXT NOT NULL DEFAULT ''
+  );
+  CREATE INDEX auth_events_at ON auth_events(at);
+  CREATE INDEX auth_events_ip ON auth_events(ip, at);
+
+  CREATE TABLE ip_bans (
+    ip TEXT PRIMARY KEY,
+    until INTEGER NOT NULL,
+    reason TEXT NOT NULL DEFAULT '',
+    created_at INTEGER NOT NULL
+  );
+
+  CREATE TABLE stripe_events (
+    id TEXT PRIMARY KEY,
+    type TEXT NOT NULL,
+    at INTEGER NOT NULL
+  );
+
+  -- Redeem codes used by accounts: one code, one account.
+  CREATE TABLE redemptions (
+    code TEXT PRIMARY KEY,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    at INTEGER NOT NULL
+  );
+  `,
+]
+
+/** Opens (or creates) anydot.db in `dataDir`; ':memory:' for tests. */
+export function openDb(dataDir: string | ':memory:'): Db {
+  let path = ':memory:'
+  if (dataDir !== ':memory:') {
+    mkdirSync(dataDir, { recursive: true })
+    path = join(dataDir, 'anydot.db')
+  }
+  const db = new DatabaseSync(path)
+  db.exec('PRAGMA journal_mode = WAL')
+  db.exec('PRAGMA foreign_keys = ON')
+  db.exec('PRAGMA busy_timeout = 5000')
+  const row = db.prepare('PRAGMA user_version').get() as { user_version: number }
+  const version = row.user_version
+  if (version > MIGRATIONS.length)
+    throw new Error(`anydot.db is newer (v${version}) than this relay`)
+  for (let v = version; v < MIGRATIONS.length; v++) {
+    db.exec('BEGIN')
+    try {
+      db.exec(MIGRATIONS[v]!)
+      db.exec(`PRAGMA user_version = ${v + 1}`)
+      db.exec('COMMIT')
+    } catch (err) {
+      db.exec('ROLLBACK')
+      throw err
+    }
+  }
+  return db
+}
+
+/** Runs `fn` in a transaction (nested calls join the outer one). */
+export function tx<T>(db: Db, fn: () => T): T {
+  if (db.isTransaction) return fn()
+  db.exec('BEGIN IMMEDIATE')
+  try {
+    const out = fn()
+    db.exec('COMMIT')
+    return out
+  } catch (err) {
+    db.exec('ROLLBACK')
+    throw err
+  }
+}

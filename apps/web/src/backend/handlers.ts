@@ -65,7 +65,12 @@ export function createHandlers(deps: BackendDeps): HandlerMap<WorkerRpc> {
     }),
     'app.logError': ({ message, stack, source }) =>
       console.error(`[renderer:${source}]`, message, stack ?? ''),
-    'app.clientConfig': () => fetchClientConfig(),
+    // In dev VITE_DEFAULT_LLM_URL points at a local relay (…/ctl/llm/v1); its config comes from there too.
+    'app.clientConfig': () =>
+      fetchClientConfig(
+        fetch,
+        (import.meta.env.VITE_DEFAULT_LLM_URL as string | undefined)?.replace(/\/llm\/v1\/?$/, ''),
+      ),
     'feedback.send': async ({ message, contact }) => {
       const text = message.trim()
       if (!text) throw new Error('请写下反馈内容')

@@ -5,7 +5,7 @@ import type { Attachment, ConversationDTO, PermissionMode, Rpc } from '../../../
 import { AboutLink } from '../components/AboutLink'
 import { Composer } from '../components/Composer'
 import { AssistantMessage, UserMessage } from '../components/Message'
-import { RedeemButton } from '../components/Redeem'
+import { AccountButton } from '../components/Account'
 import { ModelPicker, ThinkingPicker } from '../components/ModelPicker'
 import type { ToolResultPart } from '../components/ToolCall'
 import {
@@ -154,7 +154,7 @@ export function ChatView() {
       <div className="flex h-full flex-col">
         <div className="drag flex h-12 shrink-0 items-center justify-end gap-2 px-4">
           {isWeb && <AboutLink />}
-          {isWeb && <RedeemButton />}
+          {isWeb && <AccountButton />}
         </div>
         <div className="flex flex-1 flex-col items-center justify-center px-6 pb-24 max-md:px-3">
           <div className="w-full max-w-2xl">
@@ -174,14 +174,14 @@ export function ChatView() {
               {noProviders && (
                 <p className="mt-2 text-sm text-fg-soft">
                   {isWeb
-                    ? '有兑换码可以直接输入使用，也可以添加自己的服务商（填入 Base URL 和 API Key）。'
+                    ? '登录后即可使用（新用户送试用额度），也可以添加自己的服务商（填入 Base URL 和 API Key）。'
                     : '先添加一个服务商：填入 Base URL 和 API Key 就能开始。'}
                 </p>
               )}
             </div>
             {noProviders ? (
               <div className="flex justify-center gap-3">
-                {isWeb && <RedeemButton cta />}
+                {isWeb && <AccountButton cta />}
                 <Button
                   variant={isWeb ? 'secondary' : 'primary'}
                   onClick={() => setView('settings')}
@@ -293,7 +293,7 @@ export function ChatView() {
           )
         )}
         {isWeb && <AboutLink />}
-        {isWeb && <RedeemButton />}
+        {isWeb && <AccountButton />}
         <IconButton label="对话设置" onClick={() => setShowSettings(true)}>
           <Settings2 className="size-4" />
         </IconButton>

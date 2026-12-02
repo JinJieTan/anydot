@@ -3,8 +3,21 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import { join } from 'node:path'
 import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
+import type { UserRow } from './accounts'
+import type { Billing } from './billing'
 import { RedeemCodes, UsageMeter, type RedeemCode } from './redeem-codes'
 import { capOutputTokens, estimateInputTokens } from './token-limits'
+import { usageKind, type UsageLog } from './usage-log'
+
+/** Accounts, for when users log in to use the default provider. */
+export interface LlmUsers {
+  currentUser(req: IncomingMessage): UserRow | null
+  /** Whether a cookie-authenticated request comes from our own pages (CSRF). */
+  sameOrigin(req: IncomingMessage): boolean
+  requireLogin(): boolean
+  billing: Billing
+  usage: UsageLog
+}
 
 /**
  * The web app's built-in "AnyDot 默认" provider: the browser calls
@@ -105,6 +118,7 @@ export class DefaultLlm {
       log?: (...a: unknown[]) => void
       /** Origins of the web app (e.g. https://anydot.app); localhost is always one. */
       webOrigins?: () => string[]
+      users?: LlmUsers
     } = {},
   ) {
     mkdirSync(dataDir, { recursive: true })
@@ -197,16 +211,21 @@ export class DefaultLlm {
   }
 
   /** Records the request if allowed; returns an error message otherwise. */
-  private admit(ip: string, generation: boolean, code?: RedeemCode): string | null {
+  private admit(
+    ip: string,
+    generation: boolean,
+    code?: RedeemCode,
+    user?: UserRow | null,
+  ): string | null {
     const now = Date.now()
     const window = generation ? this.minute : this.getMinute
     const limit = generation ? this.config.perMinute : GET_PER_MINUTE
-    // A code is limited per minute on its own, and by its quota instead of the daily count.
-    const who = code ? `code:${code.code}` : ip
+    // Users and codes are limited per minute on their own, and by their quota instead of the daily count.
+    const who = user ? `user:${user.id}` : code ? `code:${code.code}` : ip
     const times = (window.get(who) ?? []).filter((t) => t > now - 60_000)
     if (window.size > 50_000) window.clear()
     if (times.length >= limit) return '请求太频繁，请稍后再试'
-    if (generation && code) {
+    if (generation && (code || user)) {
       this.rollDay()
       this.day.requests++
     } else if (generation) {
@@ -300,17 +319,48 @@ export class DefaultLlm {
     if (req.method !== 'GET' && req.method !== 'POST') return fail(405, 'method not allowed')
 
     const generation = req.method === 'POST'
-    const key = this.keyOf(req)
-    const code = key ? this.codes.get(key) : undefined
-    if (key) {
-      const problem = this.codeProblem(code)
-      if (problem) return fail(...problem)
-    } else if (generation && c.requireCode) {
-      return fail(
-        402,
-        '默认服务需要兑换码：点右上角「兑换码」输入后即可使用，或在设置里添加自己的服务商',
-      )
+    const users = this.opts.users
+    const user = users?.currentUser(req) ?? null
+    const loginRequired = !!users?.requireLogin()
+    let allowedModels = c.models
+    let code: RedeemCode | undefined
+    if (user) {
+      // A logged-in browser: its cookie rides along on every request, so check where it came from.
+      if (!users!.sameOrigin(req)) return fail(403, '请求来源不被允许')
+      if (generation) {
+        const ent = users!.billing.entitlement(user)
+        if (ent.available <= 0)
+          return fail(
+            402,
+            ent.active
+              ? '本月额度已用完，下个周期自动恢复；也可以在右上角账号里兑换加油包'
+              : '额度已用完：点右上角账号订阅套餐或兑换码后继续使用，也可以在设置里添加自己的服务商',
+          )
+        const planModels = users!.billing.models(user)
+        if (planModels.length) allowedModels = planModels
+      }
+    } else if (loginRequired) {
+      if (sub !== '/models')
+        return fail(
+          401,
+          '请先登录：点右上角「登录」，新用户注册即送试用额度；也可以在设置里添加自己的服务商',
+        )
+    } else {
+      const key = this.keyOf(req)
+      code = key ? this.codes.get(key) : undefined
+      if (key) {
+        const problem = this.codeProblem(code)
+        if (problem) return fail(...problem)
+      } else if (generation && c.requireCode) {
+        return fail(
+          402,
+          '默认服务需要兑换码：点右上角「兑换码」输入后即可使用，或在设置里添加自己的服务商',
+        )
+      }
     }
+    const started = Date.now()
+    let model = ''
+    let streamed = false
     let estimated = 0
     let body: Buffer | undefined
     if (generation) {
@@ -322,9 +372,12 @@ export class DefaultLlm {
         chunks.push(chunk as Buffer)
       }
       body = Buffer.concat(chunks)
-      const model = modelOf(body, req.headers['content-type'] ?? '')
-      if (c.models.length && (!model || !c.models.includes(model)))
-        return fail(403, `默认服务不提供模型 ${model ?? '(未指定)'}，可用：${c.models.join('、')}`)
+      model = modelOf(body, req.headers['content-type'] ?? '') ?? ''
+      if (allowedModels.length && (!model || !allowedModels.includes(model)))
+        return fail(
+          403,
+          `${user && allowedModels !== c.models ? '你的套餐' : '默认服务'}不提供模型 ${model || '(未指定)'}，可用：${allowedModels.join('、')}`,
+        )
       if (CHAT_PATHS.has(sub)) {
         let json: Record<string, unknown>
         try {
@@ -341,8 +394,9 @@ export class DefaultLlm {
             `对话太长（约 ${input} token，默认服务上限 ${c.maxInputTokens}），请新建一个对话继续`,
           )
         let changed = capOutputTokens(sub, json, c.maxOutputTokens)
-        // Streamed chat completions only report usage when asked to; the code is charged by it.
-        if (code && sub === '/chat/completions' && json.stream === true) {
+        streamed = json.stream === true
+        // Streamed chat completions only report usage when asked to; codes and users are charged by it.
+        if ((code || user) && sub === '/chat/completions' && json.stream === true) {
           const so = (json.stream_options ?? {}) as Record<string, unknown>
           if (so.include_usage !== true) {
             json.stream_options = { ...so, include_usage: true }
@@ -352,7 +406,7 @@ export class DefaultLlm {
         if (changed) body = Buffer.from(JSON.stringify(json))
       }
     }
-    const denied = this.admit(ip, generation, code)
+    const denied = this.admit(ip, generation, code, user)
     if (denied) {
       this.day.rejected++
       return fail(429, denied)
@@ -364,17 +418,39 @@ export class DefaultLlm {
       if (typeof v === 'string') headers[h] = v
     }
     if (req.headers['x-api-key']) headers['x-api-key'] = c.apiKey
-    const meter = code && generation ? new UsageMeter() : null
-    const charge = () => {
-      if (!meter || !code) return
+    const meter = generation ? new UsageMeter() : null
+    let charged = false
+    const charge = (error = '') => {
+      if (!meter || charged) return
+      charged = true
       meter.end()
       // Without reported usage, charge the estimated input plus the response size, capped.
-      const tokens = meter.found
-        ? meter.total
+      const output = meter.found
+        ? meter.output
         : upstream?.ok
-          ? estimated + Math.min(Math.ceil(meter.bytes / 4), c.maxOutputTokens)
+          ? Math.min(Math.ceil(meter.bytes / 4), c.maxOutputTokens)
           : 0
-      this.codes.charge(code, tokens)
+      const input = meter.found ? meter.input : upstream?.ok ? estimated : 0
+      const tokens = input + output
+      if (code) this.codes.charge(code, tokens)
+      if (user) users!.billing.charge(user.id, tokens)
+      try {
+        users?.usage.add({
+          userId: user?.id ?? null,
+          kind: usageKind(sub),
+          path: sub,
+          model,
+          status: upstream?.status ?? 502,
+          inputTokens: input,
+          outputTokens: output,
+          durationMs: Date.now() - started,
+          stream: streamed,
+          ip,
+          error,
+        })
+      } catch (err) {
+        this.opts.log?.('usage log failed:', (err as Error).message)
+      }
     }
 
     const abort = new AbortController()
@@ -392,6 +468,7 @@ export class DefaultLlm {
     } catch (err) {
       if (abort.signal.aborted) return true
       this.opts.log?.('default llm upstream error:', (err as Error).message)
+      charge((err as Error).message)
       return fail(502, '默认服务暂时连不上，请稍后再试')
     }
 

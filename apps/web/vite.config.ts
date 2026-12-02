@@ -37,6 +37,17 @@ export default defineConfig({
   },
   // SQLite WASM finds its .wasm next to its own module; pre-bundling would move it.
   optimizeDeps: { exclude: ['@sqlite.org/sqlite-wasm'] },
+  // Development: a local relay under /ctl, same origin as the app so the login cookie rides along
+  // (run with VITE_DEFAULT_LLM_URL=http://localhost:5173/ctl/llm/v1).
+  server: {
+    proxy: {
+      '/ctl': {
+        target: process.env.RELAY_PROXY ?? 'http://127.0.0.1:8090',
+        rewrite: (p) => p.replace(/^\/ctl/, ''),
+        ws: true,
+      },
+    },
+  },
   worker: { format: 'es' },
   build: {
     target: 'es2022',

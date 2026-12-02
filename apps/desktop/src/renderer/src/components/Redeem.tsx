@@ -11,7 +11,7 @@ import { useApp } from '../store/app'
 import { Button, Input, Modal } from './ui'
 
 /** VITE_DEFAULT_LLM_URL points at a local relay in dev, as in the web worker. */
-const LLM_URL = (import.meta.env.VITE_DEFAULT_LLM_URL as string | undefined) ?? DEFAULT_PROVIDER_URL
+export const LLM_URL = (import.meta.env.VITE_DEFAULT_LLM_URL as string | undefined) ?? DEFAULT_PROVIDER_URL
 const REDEEM_URL = LLM_URL.replace(/\/v1\/?$/, '/redeem')
 const STORE_KEY = 'anydot.redeemCode'
 /** Tells every redeem button on the page that the code changed. */
@@ -25,14 +25,14 @@ interface Status {
   enabled: boolean
 }
 
-const readCode = () => {
+export const readCode = () => {
   try {
     return localStorage.getItem(STORE_KEY)
   } catch {
     return null
   }
 }
-const writeCode = (code: string | null) => {
+export const writeCode = (code: string | null) => {
   try {
     if (code) localStorage.setItem(STORE_KEY, code)
     else localStorage.removeItem(STORE_KEY)
@@ -61,7 +61,7 @@ async function check(code: string): Promise<Status> {
 }
 
 /** Puts the code (or the placeholder) on the default provider, creating it if the user deleted it. */
-async function applyKey(apiKey: string) {
+export async function applyKey(apiKey: string) {
   const providers = await invoke('providers.list')
   const p = providers.find((x) => x.baseUrl.replace(/\/+$/, '') === LLM_URL)
   if (p) {

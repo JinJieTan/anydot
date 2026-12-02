@@ -408,6 +408,8 @@ describe('relay admin', () => {
       })
     }
     const { r, call } = await adminRelay({ publicUrl: 'https://anydot.app/ctl' }, upstream)
+    // Anonymous use (per-IP limits, codes as keys) is what these tests cover.
+    await call('PUT', '/account-settings', { auth: { requireLogin: false } })
     // What a browser on the web app adds by itself.
     const web = { Origin: 'https://anydot.app' }
     const llm = (path: string, init?: RequestInit) =>
@@ -524,6 +526,8 @@ describe('relay admin', () => {
       )
     }
     const { r, call } = await adminRelay({ publicUrl: 'https://anydot.app/ctl' }, upstream)
+    // Anonymous use (per-IP limits, codes as keys) is what these tests cover.
+    await call('PUT', '/account-settings', { auth: { requireLogin: false } })
     await call('PUT', '/default-llm', {
       enabled: true,
       baseUrl: 'https://gw.example.com',

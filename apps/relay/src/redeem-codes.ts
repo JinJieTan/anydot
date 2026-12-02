@@ -20,6 +20,12 @@ export interface RedeemCode {
   redeemedAt: number | null
   lastUsedAt: number | null
   requests: number
+  /** tokens: `quota` tokens; days: `days` of membership in `planId`. Older codes are tokens. */
+  kind?: 'tokens' | 'days'
+  days?: number
+  planId?: string | null
+  /** The account it was redeemed into; a code goes to one account only. */
+  redeemedBy?: number | null
 }
 
 /** What a user sees about their own code. */
@@ -79,8 +85,25 @@ export class RedeemCodes {
   }
 
   /** Throws with a user-facing message on invalid input. */
-  create(input: { quota?: unknown; label?: unknown; count?: unknown }): RedeemCode[] {
-    const quota = checkQuota(input.quota)
+  create(input: {
+    quota?: unknown
+    label?: unknown
+    count?: unknown
+    kind?: unknown
+    days?: unknown
+    planId?: unknown
+  }): RedeemCode[] {
+    const kind = input.kind === 'days' ? 'days' : 'tokens'
+    let days = 0
+    let planId: string | null = null
+    if (kind === 'days') {
+      days = Number(input.days)
+      if (!Number.isInteger(days) || days < 1 || days > 3650)
+        throw new Error('天数必须是 1 到 3650 之间的整数')
+      planId = String(input.planId ?? '').trim()
+      if (!planId) throw new Error('请选择套餐')
+    }
+    const quota = kind === 'days' ? 1 : checkQuota(input.quota)
     const count = input.count === undefined || input.count === '' ? 1 : Number(input.count)
     if (!Number.isInteger(count) || count < 1 || count > 100)
       throw new Error('一次可以生成 1 到 100 个兑换码')
@@ -102,6 +125,10 @@ export class RedeemCodes {
         redeemedAt: null,
         lastUsedAt: null,
         requests: 0,
+        kind,
+        days,
+        planId,
+        redeemedBy: null,
       }
       this.codes.set(code, c)
       made.push({ ...c })
@@ -134,6 +161,17 @@ export class RedeemCodes {
     if (c.redeemedAt) return
     c.redeemedAt = Date.now()
     this.saveSoon()
+  }
+
+  /** Marks a code as moved into an account: nothing left to use as a key. */
+  claimed(c: RedeemCode, userId: number) {
+    const live = this.codes.get(c.code)
+    if (!live) return
+    live.redeemedBy = userId
+    live.redeemedAt ??= Date.now()
+    live.used = live.quota
+    live.lastUsedAt = Date.now()
+    this.save()
   }
 
   charge(c: RedeemCode, tokens: number) {

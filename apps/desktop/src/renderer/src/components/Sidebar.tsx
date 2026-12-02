@@ -93,6 +93,11 @@ export function Sidebar({
     >
       <div className="drag h-12 shrink-0" />
 
+      <div className="flex items-center gap-2 px-3.5 pb-3 select-none">
+        <LogoMark className="size-6 text-fg" />
+        <span className="text-[15px] font-semibold tracking-tight text-fg">AnyDot</span>
+      </div>
+
       {/* Code mode works in local project folders: desktop only. */}
       {!isWeb && (
         <div className="px-3 pb-2">
@@ -592,5 +597,22 @@ export function MenuItem({
       {icon}
       {children}
     </button>
+  )
+}
+
+/** The AnyDot mark (same shapes as apps/web/public/logo-mark.svg); the stroke follows the theme. */
+function LogoMark({ className }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 180 180" className={className} aria-hidden="true">
+      <path
+        d="M84 42 L90 42 C121 42 140 64 140 90 C140 116 121 138 90 138 L62 138 Q56 138 56 132 L56 64"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth={17}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+      <circle cx="98" cy="90" r="16" fill="#D85A30" />
+    </svg>
   )
 }

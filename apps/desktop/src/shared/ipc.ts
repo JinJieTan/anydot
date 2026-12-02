@@ -59,6 +59,33 @@ export interface ClientConfig {
   /** Banner text; '' = none. */
   announcement: string
   feedbackEnabled: boolean
+  /** Accounts and payments on the web app; absent from older relays. */
+  account?: AccountConfig
+}
+
+export interface PublicPlan {
+  id: string
+  name: string
+  description: string
+  /** Major units (元 / dollars). */
+  price: number
+  currency: string
+  monthlyTokens: number
+}
+
+export interface AccountConfig {
+  registration: boolean
+  /** The default provider only serves logged-in users. */
+  requireLogin: boolean
+  google: boolean
+  /** '' = no Turnstile challenge. */
+  turnstileSiteKey: string
+  allowedDomains: string[]
+  blockAliases: boolean
+  trialTokens: number
+  trialDays: number
+  methods: ('card' | 'alipay' | 'wechat')[]
+  plans: PublicPlan[]
 }
 
 export interface FeedbackInput {

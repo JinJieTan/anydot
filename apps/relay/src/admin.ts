@@ -3,6 +3,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { AuthMode } from '@aitech/protocol'
 import { ENV_TOKEN_ID, type AccessStore, type Limits } from './access'
 import { ADMIN_PAGE } from './admin-page'
+import { createAdminUsers, type AdminUsersDeps } from './admin-users'
 import { accessToken, CfAccessVerifier } from './cf-access'
 import type { DefaultLlm, DefaultLlmState } from './default-llm'
 import type { FeedbackStore } from './feedback'
@@ -56,6 +57,7 @@ export function createAdmin(deps: {
   feedback: FeedbackStore
   defaultLlm: DefaultLlm
   settings: SettingsStore
+  users: AdminUsersDeps
   fetch?: typeof fetch
   version?: string
   stats: () => AdminStats
@@ -68,6 +70,7 @@ export function createAdmin(deps: {
   /** Session id → expiry and, for Access logins, the email. */
   const sessions = new Map<string, { until: number; email: string | null }>()
   const verifier = new CfAccessVerifier(deps.fetch)
+  const users = createAdminUsers(deps.users)
 
   let setupCode: string | null = null
   if (!access.hasAdmin) {
@@ -233,6 +236,7 @@ export function createAdmin(deps: {
     if (!sid) return json(401, { error: '登录已过期，请重新登录' })
 
     if (route === 'GET /state') return json(200, state(sid))
+    if (await users(route, body, url, json)) return true
     if (route === 'POST /logout') {
       sessions.delete(sid)
       return json(200, {})
@@ -327,6 +331,8 @@ export function createAdmin(deps: {
 
     if (route === 'GET /redeem-codes') return json(200, { items: deps.defaultLlm.codes.list() })
     if (route === 'POST /redeem-codes') {
+      if (body.kind === 'days' && !deps.users.billing.plan(String(body.planId ?? '')))
+        return json(400, { error: '请选择有效的套餐' })
       try {
         const made = deps.defaultLlm.codes.create(body)
         return json(200, { created: made.map((c) => c.code), items: deps.defaultLlm.codes.list() })

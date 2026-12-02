@@ -18,6 +18,14 @@ import {
 } from '@aitech/protocol'
 import { WebSocketServer, type WebSocket } from 'ws'
 import { AccessStore } from './access'
+import { AccountSettingsStore } from './account-settings'
+import { Accounts } from './accounts'
+import { Billing } from './billing'
+import { openDb } from './db'
+import { smtpMailer, type Mailer } from './mailer'
+import { Payments } from './payments'
+import { UsageLog } from './usage-log'
+import { createUserRoutes, publicPlan } from './user-routes'
 import { createAdmin, readJson } from './admin'
 import { DefaultLlm } from './default-llm'
 import { clientIp as resolveClientIp, trustedProxies } from './client-ip'
@@ -70,7 +78,7 @@ export interface RelayServer {
 
 export async function startRelay(
   config: RelayConfig,
-  opts: { fetch?: typeof fetch; log?: (...a: unknown[]) => void } = {},
+  opts: { fetch?: typeof fetch; log?: (...a: unknown[]) => void; mailer?: Mailer } = {},
 ): Promise<RelayServer> {
   const log = opts.log ?? ((...a: unknown[]) => console.log(new Date().toISOString(), ...a))
   const settings = new SettingsStore(config.dataDir, {
@@ -106,10 +114,71 @@ export async function startRelay(
   })
 
   const feedback = new FeedbackStore(config.dataDir)
+
+  // ── accounts and billing ──
+  const db = openDb(config.dataDir)
+  const accountSettings = new AccountSettingsStore(config.dataDir)
+  const accounts = new Accounts(db)
+  const billing = new Billing(db)
+  const usage = new UsageLog(db)
+  /** The web app: configured, else the relay's origin (anydot.app/ctl → anydot.app/). */
+  const appUrl = () => {
+    const set = accountSettings.get().appUrl
+    if (set) return set.endsWith('/') ? set : `${set}/`
+    try {
+      return `${new URL(publicUrl()).origin}/`
+    } catch {
+      return '/'
+    }
+  }
+  const payments = new Payments(db, billing, () => accountSettings.get(), appUrl, opts.fetch, log)
+  const mailer = opts.mailer ?? smtpMailer(() => accountSettings.get().smtp)
+  const housekeeping = () => {
+    try {
+      accounts.pruneSessions()
+      usage.prune(accountSettings.get().usageRetentionDays)
+    } catch (err) {
+      log('housekeeping failed:', (err as Error).message)
+    }
+  }
+  housekeeping()
+  const housekeepingTimer = setInterval(housekeeping, 6 * 60 * 60_000)
+  housekeepingTimer.unref()
+
+  let userRoutes: ReturnType<typeof createUserRoutes> | null = null
   const defaultLlm = new DefaultLlm(config.dataDir, {
     fetch: opts.fetch,
     log,
-    webOrigins: () => (publicUrl() ? [new URL(publicUrl()).origin] : []),
+    webOrigins: () => {
+      const out: string[] = []
+      for (const u of [publicUrl(), appUrl()])
+        try {
+          out.push(new URL(u).origin)
+        } catch {
+          // not set
+        }
+      return out
+    },
+    users: {
+      currentUser: (req) => userRoutes!.currentUser(req),
+      sameOrigin: (req) => userRoutes!.sameOrigin(req),
+      requireLogin: () => accountSettings.get().auth.requireLogin,
+      billing,
+      usage,
+    },
+  })
+  userRoutes = createUserRoutes({
+    db,
+    accounts,
+    billing,
+    payments,
+    codes: defaultLlm.codes,
+    settings: accountSettings,
+    publicUrl,
+    appUrl,
+    mailer,
+    fetch: opts.fetch,
+    log,
   })
   /** Pairing codes desktops registered, by normalized code. Memory only: they last minutes. */
   const offers = new Map<string, PairingOffer>()
@@ -121,6 +190,7 @@ export async function startRelay(
     feedback,
     defaultLlm,
     settings,
+    users: { db, accounts, billing, payments, usage, accountSettings, mailer, publicUrl, appUrl },
     version: VERSION,
     fetch: opts.fetch,
     log,
@@ -173,11 +243,29 @@ export async function startRelay(
       return
     }
     if (url.pathname === '/client-config' && req.method === 'GET') {
+      const a = accountSettings.get()
       res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' })
-      res.end(JSON.stringify(settings.get().client))
+      res.end(
+        JSON.stringify({
+          ...settings.get().client,
+          account: {
+            registration: a.auth.registration,
+            requireLogin: a.auth.requireLogin,
+            google: !!(a.google.clientId && a.google.clientSecret && publicUrl()),
+            turnstileSiteKey: a.turnstile.secretKey ? a.turnstile.siteKey : '',
+            allowedDomains: a.auth.allowedDomains,
+            blockAliases: a.auth.blockAliases,
+            trialTokens: a.auth.trialTokens,
+            trialDays: a.auth.trialDays,
+            methods: payments.methods(),
+            plans: billing.plans(true).map(publicPlan),
+          },
+        }),
+      )
       return
     }
     if (await admin(req, res, url, clientIp(req))) return
+    if (await userRoutes!.handle(req, res, url, clientIp(req))) return
     if (await defaultLlm.handle(req, res, url, clientIp(req))) return
     if (url.pathname === '/feedback' && req.method === 'POST') {
       let body: Record<string, unknown>
@@ -485,10 +573,14 @@ export async function startRelay(
       new Promise((r) => {
         access.flush()
         defaultLlm.codes.flush()
+        clearInterval(housekeepingTimer)
         for (const c of wss.clients) c.terminate()
         wss.close()
         server.closeAllConnections()
-        server.close(() => r())
+        server.close(() => {
+          if (db.isOpen) db.close()
+          r()
+        })
       }),
   }
 }
