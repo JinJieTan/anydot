@@ -18,6 +18,8 @@ export interface ProviderRow {
   baseUrl: string
   type: ProviderType
   enabled: boolean
+  /** The built-in AnyDot default provider: cannot be deleted or re-pointed. */
+  builtin: boolean
   /** Opaque, encrypted key reference. Never sent to the renderer. */
   keyRef: string | null
   createdAt: number
@@ -195,6 +197,7 @@ export class Store<D extends SqlDatabase = SqlDatabase> {
     baseUrl: r.base_url as string,
     type: r.type as ProviderType,
     enabled: r.enabled === 1,
+    builtin: r.builtin === 1,
     keyRef: (r.key_ref as string | null) ?? null,
     createdAt: r.created_at as number,
     updatedAt: r.updated_at as number,
@@ -216,17 +219,19 @@ export class Store<D extends SqlDatabase = SqlDatabase> {
     baseUrl: string
     type: ProviderType
     keyRef: string | null
+    builtin?: boolean
   }): ProviderRow {
     const id = newId()
     const t = this.now()
     this.run(
-      `INSERT INTO providers (id, name, base_url, type, key_ref, enabled, created_at, updated_at, device_id)
-       VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?)`,
+      `INSERT INTO providers (id, name, base_url, type, key_ref, enabled, builtin, created_at, updated_at, device_id)
+       VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?, ?)`,
       id,
       input.name,
       input.baseUrl,
       input.type,
       input.keyRef,
+      input.builtin ? 1 : 0,
       t,
       t,
       this.deviceId,
@@ -257,6 +262,7 @@ export class Store<D extends SqlDatabase = SqlDatabase> {
   }
 
   deleteProvider(id: string): void {
+    if (this.getProvider(id)?.builtin) throw new Error('内置服务商不能删除')
     const t = this.now()
     this.transaction(() => {
       this.run(

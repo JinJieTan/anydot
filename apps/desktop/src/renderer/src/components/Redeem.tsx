@@ -60,32 +60,13 @@ async function check(code: string): Promise<Status> {
   return j
 }
 
-/** Puts the code (or the placeholder) on the default provider, creating it if the user deleted it. */
+/** Puts the code (or the placeholder) on the built-in default provider. */
 export async function applyKey(apiKey: string) {
   const providers = await invoke('providers.list')
-  const p = providers.find((x) => x.baseUrl.replace(/\/+$/, '') === LLM_URL)
-  if (p) {
-    await invoke('providers.update', p.id, { apiKey, enabled: true })
-  } else if (apiKey !== PLACEHOLDER_KEY) {
-    const created = await invoke('providers.create', {
-      name: DEFAULT_PROVIDER_NAME,
-      baseUrl: LLM_URL,
-      type: 'auto',
-      apiKey,
-    })
-    await invoke('providers.syncModels', created.id).catch(() => undefined)
-  }
+  const p = providers.find((x) => x.builtin)
+  if (p) await invoke('providers.update', p.id, { apiKey, enabled: true })
   const app = useApp.getState()
   await Promise.all([app.loadProviders(), app.loadModels()])
-}
-
-/**
- * A redeemed code lives in this browser's localStorage; the provider holding
- * it can go missing (deleted, site data partly cleared). Put it back.
- */
-async function ensureProvider(code: string) {
-  const providers = await invoke('providers.list')
-  if (!providers.some((x) => x.baseUrl.replace(/\/+$/, '') === LLM_URL)) await applyKey(code)
 }
 
 /**
@@ -111,9 +92,7 @@ export function RedeemButton({ className, cta }: { className?: string; cta?: boo
 
   useEffect(() => {
     if (cta) return
-    void refresh().then((s) => {
-      if (s?.enabled && s.remaining > 0) void ensureProvider(s.code).catch(() => undefined)
-    })
+    void refresh()
     const onChanged = () => (readCode() ? void refresh() : setStatus(null))
     window.addEventListener(CHANGED, onChanged)
     const off = api.on('chat', (e) => {

@@ -79,6 +79,7 @@ export function providerHandlers({
       baseUrl: p.baseUrl,
       type: p.type,
       enabled: p.enabled,
+      builtin: p.builtin,
       hasKey: !!key,
       keyHint: keyHint(key),
     }
@@ -101,6 +102,11 @@ export function providerHandlers({
       return toDTO(p)
     },
     'providers.update': async (id, input) => {
+      if (
+        store.getProvider(id)?.builtin &&
+        (input.name !== undefined || input.baseUrl !== undefined || input.type !== undefined)
+      )
+        throw new Error('内置服务商的名称和地址不能修改')
       const patch: Parameters<Store['updateProvider']>[1] = {}
       if (input.name !== undefined) {
         if (!input.name.trim()) throw new Error('请填写名称')

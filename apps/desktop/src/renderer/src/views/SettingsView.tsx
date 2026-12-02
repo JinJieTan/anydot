@@ -156,10 +156,6 @@ function ProvidersTab() {
   )
 }
 
-/** The built-in "AnyDot 默认" provider, proxied by the relay with a server-side key. */
-const isBuiltInProvider = (baseUrl: string) =>
-  /^(https:\/\/anydot\.app\/ctl|http:\/\/localhost:\d+)\/llm\/v1\/?$/.test(baseUrl)
-
 function ProviderForm({
   provider,
   onSaved,
@@ -220,6 +216,56 @@ function ProviderForm({
     setTesting(false)
   }
 
+  if (provider?.builtin) {
+    // The built-in AnyDot provider: the relay holds the real key, so there is
+    // nothing to edit and nothing to delete.
+    return (
+      <section className="max-w-2xl">
+        <div className="mb-4 flex items-center justify-between">
+          <h2 className="flex items-center gap-2 text-base font-semibold">
+            {provider.name}
+            <span className="rounded bg-accent/10 px-1.5 py-0.5 text-xs font-normal text-accent">
+              内置
+            </span>
+          </h2>
+          <div className="flex items-center gap-3">
+            <span className="text-xs text-fg-soft">启用</span>
+            <Toggle
+              checked={provider.enabled}
+              label="启用服务商"
+              onChange={(enabled) =>
+                void attempt(() => invoke('providers.update', provider.id, { enabled }))
+              }
+            />
+          </div>
+        </div>
+        <p className="mb-4 text-sm leading-relaxed text-fg-soft">
+          AnyDot 官方提供的服务，不需要填写 Key，请求经 anydot.app 转发，用量按账号额度计算。
+          这个服务商不能删除；想用自己的模型，可以另外添加服务商。
+        </p>
+        <div className="flex items-center gap-2">
+          <Button loading={testing} onClick={() => void runTest()}>
+            测试连接
+          </Button>
+          {test &&
+            (test.ok ? (
+              <span className="flex items-center gap-1 text-sm text-emerald-600 dark:text-emerald-400">
+                <CheckCircle2 className="size-4" />
+                连接成功，{test.models} 个模型
+              </span>
+            ) : (
+              <span className="flex min-w-0 items-center gap-1 text-sm text-red-600 dark:text-red-400">
+                <XCircle className="size-4 shrink-0" />
+                <span className="truncate" title={test.error}>
+                  {test.error}
+                </span>
+              </span>
+            ))}
+        </div>
+      </section>
+    )
+  }
+
   return (
     <section className="max-w-2xl">
       <div className="mb-4 flex items-center justify-between">
@@ -251,11 +297,9 @@ function ProviderForm({
         <Field
           label="API Key"
           hint={
-            provider && isBuiltInProvider(provider.baseUrl)
-              ? 'AnyDot 提供的免费额度，不需要 Key，请求经 anydot.app 转发；有每日次数限制，用完可以添加自己的服务商。'
-              : provider?.hasKey
-                ? `已保存（${provider.keyHint}），留空表示不修改。${KEY_NOTE}`
-                : `${KEY_NOTE.slice(0, -1)}，不会上传。`
+            provider?.hasKey
+              ? `已保存（${provider.keyHint}），留空表示不修改。${KEY_NOTE}`
+              : `${KEY_NOTE.slice(0, -1)}，不会上传。`
           }
         >
           <Input

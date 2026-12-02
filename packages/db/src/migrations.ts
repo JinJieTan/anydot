@@ -135,4 +135,8 @@ export const migrations: readonly string[] = [
     ${SYNC_COLUMNS}
   );
   `,
+  /* 3: built-in provider flag (the AnyDot default provider; cannot be deleted or re-pointed) */ `
+  ALTER TABLE providers ADD COLUMN builtin INTEGER NOT NULL DEFAULT 0;
+  UPDATE providers SET builtin = 1 WHERE rtrim(base_url, '/') LIKE '%/ctl/llm/v1';
+  `,
 ]

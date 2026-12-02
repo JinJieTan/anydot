@@ -99,6 +99,8 @@ export interface ProviderDTO {
   baseUrl: string
   type: ProviderType
   enabled: boolean
+  /** The built-in AnyDot provider: cannot be deleted, renamed or re-pointed. */
+  builtin: boolean
   hasKey: boolean
   /** e.g. "sk-…a1b2", safe to display */
   keyHint: string | null

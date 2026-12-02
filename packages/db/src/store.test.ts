@@ -51,6 +51,19 @@ describe('providers and models', () => {
     }
     expect(raw.key_ref).toBeNull()
   })
+
+  it('refuses to delete the built-in provider', () => {
+    const p = store.createProvider({
+      name: 'AnyDot 默认',
+      baseUrl: 'https://anydot.app/ctl/llm/v1',
+      type: 'auto',
+      keyRef: null,
+      builtin: true,
+    })
+    expect(p.builtin).toBe(true)
+    expect(() => store.deleteProvider(p.id)).toThrow('内置服务商不能删除')
+    expect(store.getProvider(p.id)).toBeDefined()
+  })
 })
 
 describe('conversations and messages', () => {

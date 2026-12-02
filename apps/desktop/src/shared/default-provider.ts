@@ -14,19 +14,19 @@ import {
  */
 
 export { DEFAULT_PROVIDER_NAME, DEFAULT_PROVIDER_URL }
-const SEEDED = 'defaultProviderSeeded'
 
 /**
- * Adds the default provider once per install, when the relay offers it to
- * this client. Not re-added after the user deletes it; retried on the next
- * start while the relay turns this client away. Returns whether it was added.
+ * Makes sure the built-in default provider exists, adding it when the relay
+ * offers it to this client. It cannot be deleted, so this also restores it
+ * for installs where an older version let the user delete it. Retried on the
+ * next start while the relay turns this client away. Returns whether it was added.
  */
 export async function seedDefaultProvider(
   store: Store,
   encryptKey: (key: string) => string | Promise<string>,
   baseUrl = DEFAULT_PROVIDER_URL,
 ): Promise<boolean> {
-  if (store.getSetting<boolean>(SEEDED, false)) return false
+  if (store.listProviders().some((p) => p.builtin)) return false
   let models: Awaited<ReturnType<typeof listModels>>
   try {
     models = await listModels(baseUrl, PLACEHOLDER_KEY)
@@ -39,11 +39,11 @@ export async function seedDefaultProvider(
     baseUrl,
     type: 'auto',
     keyRef: await encryptKey(PLACEHOLDER_KEY),
+    builtin: true,
   })
   store.syncModels(
     p.id,
     models.map((m) => ({ id: m.id, capabilities: inferCapabilities(m.id, p.type) })),
   )
-  store.setSetting(SEEDED, true)
   return true
 }
