@@ -104,7 +104,7 @@ export class DefaultLlm {
       fetch?: typeof fetch
       log?: (...a: unknown[]) => void
       /** Origins of the web app (e.g. https://anydot.app); localhost is always one. */
-      webOrigins?: string[]
+      webOrigins?: () => string[]
     } = {},
   ) {
     mkdirSync(dataDir, { recursive: true })
@@ -187,7 +187,7 @@ export class DefaultLlm {
       try {
         const u = new URL(o)
         if (u.hostname === 'localhost' || u.hostname === '127.0.0.1') return true
-        return (this.opts.webOrigins ?? []).includes(u.origin)
+        return (this.opts.webOrigins?.() ?? []).includes(u.origin)
       } catch {
         return false
       }

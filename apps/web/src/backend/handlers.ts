@@ -1,6 +1,7 @@
 import { schemaVersion, type SqlDatabase, type Store } from '@aitech/db/browser'
 import { exportData, importData } from '../../../desktop/src/main/data-transfer'
 import type { ImageService } from '../../../desktop/src/main/image-service'
+import { fetchClientConfig } from '../../../desktop/src/shared/client-config'
 import { loadSettings, providerHandlers, SETTINGS_KEY } from '../../../desktop/src/shared/handlers'
 import type { EventName, Events, RemoteStatusDTO } from '../../../desktop/src/shared/ipc'
 import type { HandlerMap, StorageMode, WorkerRpc } from '../protocol'
@@ -64,6 +65,7 @@ export function createHandlers(deps: BackendDeps): HandlerMap<WorkerRpc> {
     }),
     'app.logError': ({ message, stack, source }) =>
       console.error(`[renderer:${source}]`, message, stack ?? ''),
+    'app.clientConfig': () => fetchClientConfig(),
     'feedback.send': async ({ message, contact }) => {
       const text = message.trim()
       if (!text) throw new Error('请写下反馈内容')

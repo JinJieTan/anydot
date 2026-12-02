@@ -3,8 +3,10 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { AuthMode } from '@aitech/protocol'
 import { ENV_TOKEN_ID, type AccessStore, type Limits } from './access'
 import { ADMIN_PAGE } from './admin-page'
+import { accessToken, CfAccessVerifier } from './cf-access'
 import type { DefaultLlm, DefaultLlmState } from './default-llm'
 import type { FeedbackStore } from './feedback'
+import type { RelaySettings, SettingsStore } from './settings'
 
 export interface AdminStats {
   desktops: number
@@ -15,8 +17,11 @@ export interface AdminStats {
 
 export interface AdminState {
   username: string
+  /** How this session logged in: the Access email, or null for password. */
+  accessEmail: string | null
   mode: AuthMode
   hasEnvToken: boolean
+  envTokenConfigured: boolean
   upstreams: string[]
   limits: Limits
   tokens: {
@@ -29,6 +34,8 @@ export interface AdminState {
   }[]
   online: { desktops: number; mobiles: number }
   defaultLlm: DefaultLlmState
+  settings: RelaySettings
+  version: string
 }
 
 const MODES: AuthMode[] = ['open', 'token', 'upstream']
@@ -48,6 +55,9 @@ export function createAdmin(deps: {
   access: AccessStore
   feedback: FeedbackStore
   defaultLlm: DefaultLlm
+  settings: SettingsStore
+  fetch?: typeof fetch
+  version?: string
   stats: () => AdminStats
   /** Disconnect clients that are no longer admitted. */
   enforce: () => void
@@ -55,7 +65,9 @@ export function createAdmin(deps: {
 }) {
   const { access } = deps
   const failures = new Map<string, { n: number; until: number }>()
-  const sessions = new Map<string, number>()
+  /** Session id → expiry and, for Access logins, the email. */
+  const sessions = new Map<string, { until: number; email: string | null }>()
+  const verifier = new CfAccessVerifier(deps.fetch)
 
   let setupCode: string | null = null
   if (!access.hasAdmin) {
@@ -63,12 +75,14 @@ export function createAdmin(deps: {
     deps.log(`no admin account yet: open /admin and use setup code ${setupCode}`)
   }
 
-  function state(): AdminState {
+  function state(sid?: string): AdminState {
     const stats = deps.stats()
     return {
       username: access.adminName ?? '',
+      accessEmail: (sid && sessions.get(sid)?.email) || null,
       mode: access.mode,
       hasEnvToken: access.hasEnvToken,
+      envTokenConfigured: access.envTokenConfigured,
       upstreams: access.upstreams,
       limits: access.limits,
       tokens: access.list().map((t) => ({
@@ -81,6 +95,23 @@ export function createAdmin(deps: {
       })),
       online: { desktops: stats.desktops, mobiles: stats.mobiles },
       defaultLlm: deps.defaultLlm.state(),
+      settings: deps.settings.get(),
+      version: deps.version ?? '',
+    }
+  }
+
+  /** The Access email on this request, if Access login is set up and it verifies. */
+  async function accessEmail(req: IncomingMessage): Promise<{ email?: string; error?: string }> {
+    const cfg = deps.settings.get().cfAccess
+    if (!cfg.teamDomain) return { error: '没有配置 Access 登录' }
+    const token = accessToken(req)
+    if (!token) return { error: '请求里没有 Cloudflare Access 身份（是否经过 Access？）' }
+    try {
+      const email = await verifier.verify(token, cfg)
+      if (!cfg.emails.includes(email)) return { error: `${email} 不在允许的邮箱里` }
+      return { email }
+    } catch (err) {
+      return { error: (err as Error).message }
     }
   }
 
@@ -96,18 +127,18 @@ export function createAdmin(deps: {
     if (failures.size > 10_000) failures.clear()
   }
 
-  function newSession(): string {
+  function newSession(email: string | null = null): string {
     const now = Date.now()
-    for (const [k, until] of sessions) if (until < now) sessions.delete(k)
+    for (const [k, v] of sessions) if (v.until < now) sessions.delete(k)
     const id = randomBytes(32).toString('base64url')
-    sessions.set(id, now + SESSION_TTL)
+    sessions.set(id, { until: now + SESSION_TTL, email })
     return id
   }
 
   function session(req: IncomingMessage): string | null {
     const m = /^Bearer (.+)$/.exec(req.headers.authorization ?? '')
-    const until = m ? sessions.get(m[1]!) : undefined
-    return until && until > Date.now() ? m![1]! : null
+    const v = m ? sessions.get(m[1]!) : undefined
+    return v && v.until > Date.now() ? m![1]! : null
   }
 
   /** Handles /admin and /admin/api/*; returns false for other paths. */
@@ -151,7 +182,25 @@ export function createAdmin(deps: {
     const str = (k: string) => (typeof body[k] === 'string' ? (body[k] as string) : '')
 
     // ── no session needed ──
-    if (route === 'GET /status') return json(200, { setup: !access.hasAdmin })
+    if (route === 'GET /status')
+      return json(200, {
+        setup: !access.hasAdmin,
+        accessLogin: !!deps.settings.get().cfAccess.teamDomain,
+      })
+
+    if (route === 'POST /access-login') {
+      if (locked(ip)) return json(429, { error: '失败次数过多，请 15 分钟后再试' })
+      const r = await accessEmail(req)
+      if (!r.email) {
+        // A missing header is normal (Access not in front); only count real failures.
+        if (accessToken(req)) failed(ip)
+        return json(401, { error: r.error })
+      }
+      failures.delete(ip)
+      deps.log(`admin login via Cloudflare Access: ${r.email}`)
+      const sid = newSession(r.email)
+      return json(200, { session: sid, state: state(sid) })
+    }
 
     if (route === 'POST /setup' || route === 'POST /login') {
       if (locked(ip)) return json(429, { error: '失败次数过多，请 15 分钟后再试' })
@@ -175,14 +224,15 @@ export function createAdmin(deps: {
         return json(401, { error: '用户名或密码不正确' })
       }
       failures.delete(ip)
-      return json(200, { session: newSession(), state: state() })
+      const fresh = newSession()
+      return json(200, { session: fresh, state: state(fresh) })
     }
 
     // ── session required ──
     const sid = session(req)
     if (!sid) return json(401, { error: '登录已过期，请重新登录' })
 
-    if (route === 'GET /state') return json(200, state())
+    if (route === 'GET /state') return json(200, state(sid))
     if (route === 'POST /logout') {
       sessions.delete(sid)
       return json(200, {})
@@ -197,7 +247,8 @@ export function createAdmin(deps: {
       access.setAdmin(username, str('password'))
       // Everyone else has to log in again with the new password.
       sessions.clear()
-      return json(200, { session: newSession(), state: state() })
+      const fresh = newSession()
+      return json(200, { session: fresh, state: state(fresh) })
     }
 
     if (route === 'PUT /mode') {
@@ -209,7 +260,7 @@ export function createAdmin(deps: {
         return json(400, { error: '请先添加至少一个允许的服务商地址' })
       access.setMode(mode)
       deps.enforce()
-      return json(200, state())
+      return json(200, state(sid))
     }
 
     if (route === 'PUT /upstreams') {
@@ -222,7 +273,7 @@ export function createAdmin(deps: {
         return json(400, { error: `地址无效：${(err as Error).message}` })
       }
       deps.enforce()
-      return json(200, state())
+      return json(200, state(sid))
     }
 
     if (route === 'PUT /limits') {
@@ -235,7 +286,34 @@ export function createAdmin(deps: {
         patch[k] = n
       }
       access.setLimits(patch)
-      return json(200, state())
+      return json(200, state(sid))
+    }
+
+    if (route === 'PUT /settings') {
+      try {
+        deps.settings.update(body)
+      } catch (err) {
+        return json(400, { error: (err as Error).message })
+      }
+      // Saving Access settings: say whether this very request would pass, so a typo shows now.
+      let accessCheck: string | undefined
+      if (body.cfAccess && deps.settings.get().cfAccess.teamDomain) {
+        const r = await accessEmail(req)
+        accessCheck = r.email
+          ? `已验证：当前浏览器的 Access 身份 ${r.email} 可以免密登录`
+          : `注意：${r.error}`
+      }
+      return json(200, { ...state(sid), accessCheck })
+    }
+
+    if (route === 'PUT /env-token') {
+      if (!access.envTokenConfigured) return json(400, { error: '服务器没有设置 AUTH_TOKEN' })
+      const enabled = !!body.enabled
+      if (!enabled && access.mode === 'token' && !access.list().length)
+        return json(400, { error: '“仅限令牌”模式下至少要保留一个可用令牌' })
+      access.setEnvTokenEnabled(enabled)
+      deps.enforce()
+      return json(200, state(sid))
     }
 
     if (route === 'PUT /default-llm') {
@@ -244,7 +322,7 @@ export function createAdmin(deps: {
       } catch (err) {
         return json(400, { error: (err as Error).message })
       }
-      return json(200, state())
+      return json(200, state(sid))
     }
 
     if (route === 'GET /redeem-codes') return json(200, { items: deps.defaultLlm.codes.list() })
@@ -278,7 +356,7 @@ export function createAdmin(deps: {
 
     if (route === 'POST /tokens') {
       const { token, entry } = access.create(str('name'))
-      return json(200, { token, id: entry.id, state: state() })
+      return json(200, { token, id: entry.id, state: state(sid) })
     }
     const del = /^DELETE \/tokens\/([\w-]+)$/.exec(route)
     if (del) {
@@ -286,7 +364,7 @@ export function createAdmin(deps: {
         return json(400, { error: '环境变量里的令牌只能在服务器上修改 AUTH_TOKEN' })
       if (!access.revoke(del[1]!)) return json(404, { error: '令牌不存在' })
       deps.enforce()
-      return json(200, state())
+      return json(200, state(sid))
     }
     return json(404, { error: 'not found' })
   }

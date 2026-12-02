@@ -22,6 +22,7 @@ import { invoke, isMac, isWeb } from '../lib/api'
 import { dayGroup } from '../lib/format'
 import { attempt, succeeded, useApp } from '../store/app'
 import { useChat } from '../store/chat'
+import { useClientConfig } from '../lib/client-config'
 import { FeedbackButton } from './Feedback'
 import { UpdateBanner } from './Updates'
 import { Button, Field, Input, Modal, Select, Textarea, useDismiss } from './ui'
@@ -35,6 +36,7 @@ export function Sidebar({
   onNewTask: (projectId: string) => void
   onNewProject: () => void
 }) {
+  const feedbackEnabled = useClientConfig((s) => s.feedbackEnabled)
   const {
     conversations,
     activeId,
@@ -251,7 +253,7 @@ export function Sidebar({
               设置
             </NavItem>
           </div>
-          <FeedbackButton />
+          {feedbackEnabled && <FeedbackButton />}
         </div>
       </div>
     </aside>

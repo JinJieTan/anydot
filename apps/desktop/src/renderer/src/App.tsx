@@ -3,11 +3,13 @@ import { Menu } from 'lucide-react'
 import { useCallback, useEffect } from 'react'
 import { ArtifactPanel } from './components/ArtifactPanel'
 import { ChangesPanel } from './components/ChangesPanel'
+import { Announcement } from './components/Announcement'
 import { ErrorBoundary } from './components/ErrorBoundary'
 import { PairRequestDialog, RemoteBanner } from './components/Remote'
 import { Sidebar } from './components/Sidebar'
 import { invoke, api } from './lib/api'
 import { useArtifact } from './lib/artifact'
+import { loadClientConfig } from './lib/client-config'
 import { attempt, useApp } from './store/app'
 import { useChat } from './store/chat'
 import { ChatView } from './views/ChatView'
@@ -20,6 +22,7 @@ export function App() {
   const sidebarOpen = useApp((s) => s.sidebarOpen)
 
   useEffect(() => {
+    loadClientConfig()
     void loadSettings()
     void loadConversations()
     void loadProviders()
@@ -133,6 +136,7 @@ export function App() {
         onNewProject={() => void newProject()}
       />
       <main className="relative flex min-w-0 flex-1 flex-col bg-surface">
+        <Announcement />
         <RemoteBanner />
         <ErrorBoundary resetKey={`${view}:${activeId ?? ''}`}>
           {view === 'chat' && <ChatView />}

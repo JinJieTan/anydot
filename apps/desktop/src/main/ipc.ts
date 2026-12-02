@@ -14,6 +14,7 @@ import {
 import { createSkill, isSkillPath, scanSkills, skillRoots } from '@aitech/agent/skills'
 import { schemaVersion, type Store } from '@aitech/db'
 import { loadSettings, providerHandlers, SETTINGS_KEY } from '../shared/handlers'
+import { fetchClientConfig } from '../shared/client-config'
 import { RPC_METHODS, type Rpc, type RpcMethod, type Settings } from '../shared/ipc'
 import type { BlobStore } from './blobs'
 import type { ChatService } from './chat-service'
@@ -142,6 +143,7 @@ export function registerIpc({
     'updates.status': () => updater.get(),
     'updates.check': () => updater.check(),
     'updates.install': () => updater.install(),
+    'app.clientConfig': () => fetchClientConfig(),
     'feedback.send': async ({ message, contact }) => {
       const text = message.trim()
       if (!text) throw new Error('请写下反馈内容')

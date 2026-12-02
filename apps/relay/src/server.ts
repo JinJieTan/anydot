@@ -25,6 +25,7 @@ import { FeedbackStore } from './feedback'
 import { admit, stillAdmitted, type Admission } from './auth'
 import type { RelayConfig } from './config'
 import { PushService } from './push'
+import { SettingsStore } from './settings'
 
 export const VERSION = '0.1.0'
 
@@ -72,14 +73,29 @@ export async function startRelay(
   opts: { fetch?: typeof fetch; log?: (...a: unknown[]) => void } = {},
 ): Promise<RelayServer> {
   const log = opts.log ?? ((...a: unknown[]) => console.log(new Date().toISOString(), ...a))
+  const settings = new SettingsStore(config.dataDir, {
+    publicUrl: config.publicUrl ?? '',
+    trustedProxies: config.trustedProxies ?? [],
+    vapidSubject: config.vapidSubject,
+  })
   let push: PushService | null = null
   try {
-    push = new PushService(config.dataDir, config.vapidSubject)
+    push = new PushService(config.dataDir, settings.get().vapidSubject)
   } catch (err) {
     log('web push disabled:', (err as Error).message)
   }
 
-  const trusted = trustedProxies(config.trustedProxies ?? [])
+  let trusted = trustedProxies(settings.get().trustedProxies)
+  settings.onChange(() => {
+    const s = settings.get()
+    trusted = trustedProxies(s.trustedProxies)
+    try {
+      push?.setSubject(s.vapidSubject)
+    } catch (err) {
+      log('web push subject rejected:', (err as Error).message)
+    }
+  })
+  const publicUrl = () => settings.get().publicUrl.replace(/\/+$/, '')
   const devices = new Map<string, Set<Conn>>()
   const perIp = new Map<string, number>()
   const access = new AccessStore(config.dataDir, {
@@ -93,7 +109,7 @@ export async function startRelay(
   const defaultLlm = new DefaultLlm(config.dataDir, {
     fetch: opts.fetch,
     log,
-    webOrigins: config.publicUrl ? [new URL(config.publicUrl).origin] : [],
+    webOrigins: () => (publicUrl() ? [new URL(publicUrl()).origin] : []),
   })
   /** Pairing codes desktops registered, by normalized code. Memory only: they last minutes. */
   const offers = new Map<string, PairingOffer>()
@@ -104,6 +120,9 @@ export async function startRelay(
     access,
     feedback,
     defaultLlm,
+    settings,
+    version: VERSION,
+    fetch: opts.fetch,
     log,
     stats: () => {
       const conns = loggedIn()
@@ -134,10 +153,7 @@ export async function startRelay(
     version: VERSION,
     auth: access.mode,
     vapidPublicKey: push?.publicKey,
-    mobileUrl:
-      config.mobileDir && config.publicUrl
-        ? `${config.publicUrl.replace(/\/+$/, '')}/m/`
-        : undefined,
+    mobileUrl: config.mobileDir && publicUrl() ? `${publicUrl()}/m/` : undefined,
   })
 
   const server = createServer((req, res) => void handleHttp(req, res))
@@ -156,6 +172,11 @@ export async function startRelay(
       res.end(JSON.stringify(info()))
       return
     }
+    if (url.pathname === '/client-config' && req.method === 'GET') {
+      res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' })
+      res.end(JSON.stringify(settings.get().client))
+      return
+    }
     if (await admin(req, res, url, clientIp(req))) return
     if (await defaultLlm.handle(req, res, url, clientIp(req))) return
     if (url.pathname === '/feedback' && req.method === 'POST') {
@@ -165,6 +186,11 @@ export async function startRelay(
       } catch {
         res.writeHead(400, { 'Content-Type': 'application/json' })
         res.end(JSON.stringify({ error: '请求格式错误' }))
+        return
+      }
+      if (!settings.get().client.feedbackEnabled) {
+        res.writeHead(403, { 'Content-Type': 'application/json' })
+        res.end(JSON.stringify({ error: '反馈已关闭' }))
         return
       }
       const r = feedback.add(body, clientIp(req))

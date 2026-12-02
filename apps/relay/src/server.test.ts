@@ -229,9 +229,12 @@ describe('relay admin', () => {
     const page = await fetch(`${r.url}/admin`)
     expect(page.status).toBe(200)
     expect(page.headers.get('access-control-allow-origin')).toBeNull()
-    expect(await page.text()).toContain('AnyDot 中继管理')
+    expect(await page.text()).toContain('AnyDot 管理后台')
 
-    expect(await (await fetch(`${r.url}/admin/api/status`)).json()).toEqual({ setup: true })
+    expect(await (await fetch(`${r.url}/admin/api/status`)).json()).toEqual({
+      setup: true,
+      accessLogin: false,
+    })
     expect(
       (await post('/setup', { code: 'WRONG123', username: USER, password: PASS })).status,
     ).toBe(403)

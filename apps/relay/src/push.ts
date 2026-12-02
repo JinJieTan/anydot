@@ -12,6 +12,7 @@ const MAX_PER_DEVICE = 5
  */
 export class PushService {
   readonly publicKey: string
+  private readonly privateKey: string
   private subs: Record<string, PushSubscriptionJSON[]>
   private readonly subsFile: string
 
@@ -27,11 +28,17 @@ export class PushService {
     }
     webpush.setVapidDetails(subject, keys.publicKey, keys.privateKey)
     this.publicKey = keys.publicKey
+    this.privateKey = keys.privateKey
 
     this.subsFile = join(dataDir, 'push-subscriptions.json')
     this.subs = existsSync(this.subsFile)
       ? (JSON.parse(readFileSync(this.subsFile, 'utf8')) as Record<string, PushSubscriptionJSON[]>)
       : {}
+  }
+
+  /** Changes the VAPID contact; throws if web-push rejects it. */
+  setSubject(subject: string) {
+    webpush.setVapidDetails(subject, this.publicKey, this.privateKey)
   }
 
   private save() {

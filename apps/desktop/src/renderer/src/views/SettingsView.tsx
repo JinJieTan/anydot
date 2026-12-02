@@ -12,6 +12,7 @@ import { SkillsTab } from '../components/Skills'
 import { UpdateCheck } from '../components/Updates'
 import { Badge, Button, Field, IconButton, Input, Select, Spinner, Toggle } from '../components/ui'
 import { api, invoke, isMac, isWeb } from '../lib/api'
+import { useClientConfig } from '../lib/client-config'
 import { attempt, succeeded, useApp } from '../store/app'
 
 type Tab =
@@ -155,9 +156,6 @@ function ProvidersTab() {
   )
 }
 
-/** The web build suggests our own gateway when adding a provider. */
-const WEB_DEFAULT_BASE_URL = 'https://aitechflux.com/v1'
-
 /** The built-in "AnyDot 默认" provider, proxied by the relay with a server-side key. */
 const isBuiltInProvider = (baseUrl: string) =>
   /^(https:\/\/anydot\.app\/ctl|http:\/\/localhost:\d+)\/llm\/v1\/?$/.test(baseUrl)
@@ -170,8 +168,10 @@ function ProviderForm({
   onSaved: (p: ProviderDTO) => void
 }) {
   const { notify } = useApp()
+  /** The web build suggests our own gateway (set in the admin page) when adding a provider. */
+  const suggestedBaseUrl = useClientConfig((s) => s.recommendedBaseUrl)
   const [name, setName] = useState(provider?.name ?? '')
-  const [baseUrl, setBaseUrl] = useState(provider?.baseUrl ?? (isWeb ? WEB_DEFAULT_BASE_URL : ''))
+  const [baseUrl, setBaseUrl] = useState(provider?.baseUrl ?? (isWeb ? suggestedBaseUrl : ''))
   const [apiKey, setApiKey] = useState('')
   const [type, setType] = useState<ProviderType>(provider?.type ?? 'auto')
   const [saving, setSaving] = useState(false)

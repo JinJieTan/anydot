@@ -37,6 +37,8 @@ interface AccessState {
   mode?: AuthMode
   upstreams?: string[]
   limits?: Partial<Limits>
+  /** The AUTH_TOKEN env token was switched off from the admin page. */
+  envTokenDisabled?: boolean
   tokens: AccessToken[]
 }
 
@@ -135,8 +137,18 @@ export class AccessStore {
     this.save()
   }
 
+  /** Whether the AUTH_TOKEN env token is set and admitted. */
   get hasEnvToken(): boolean {
+    return !!this.defaults.envToken && !this.state.envTokenDisabled
+  }
+
+  get envTokenConfigured(): boolean {
     return !!this.defaults.envToken
+  }
+
+  setEnvTokenEnabled(enabled: boolean) {
+    this.state.envTokenDisabled = !enabled
+    this.save()
   }
 
   list(): AccessToken[] {
@@ -170,8 +182,7 @@ export class AccessStore {
   match(token: string | undefined): string | null {
     if (!token) return null
     const h = sha256(token)
-    if (this.defaults.envToken && timingSafeEqual(h, sha256(this.defaults.envToken)))
-      return ENV_TOKEN_ID
+    if (this.hasEnvToken && timingSafeEqual(h, sha256(this.defaults.envToken!))) return ENV_TOKEN_ID
     for (const t of this.state.tokens) {
       if (timingSafeEqual(h, Buffer.from(t.hash, 'hex'))) {
         t.lastUsedAt = Date.now()

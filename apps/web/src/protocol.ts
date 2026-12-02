@@ -25,6 +25,7 @@ export const WEB_SUPPORT = {
   'updates.check': 'stub',
   'updates.install': 'desktop',
   'feedback.send': 'worker',
+  'app.clientConfig': 'worker',
   'settings.get': 'worker',
   'settings.set': 'worker',
   'settings.suggestedShortcut': 'stub',

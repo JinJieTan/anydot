@@ -43,13 +43,16 @@ docker logs aitech-relay 2>&1 | grep "setup code"
 - **切换准入模式**：所有人都可以连接 / 仅限令牌 / 仅限服务商用户。立即生效，不再符合条件的连接会被断开。
 - **管理访问令牌**：给每个人或每台设备单独建一个令牌，只显示一次；泄露了就单独吊销，使用它的设备会立刻断开。能看到每个令牌的最近使用时间和在线连接数。
 - **允许的服务商**（原 `ALLOWED_UPSTREAMS`）和**限流**（原 `MAX_CONNECTIONS_PER_IP`、`MESSAGE_RATE`）。
+- **系统设置**：公开地址（原 `PUBLIC_URL`）、可信代理（原 `TRUSTED_PROXIES`）、推送联系方式（原 `VAPID_SUBJECT`），以及停用/启用 `AUTH_TOKEN` 令牌。
+- **客户端配置**：网页版和桌面端启动时读取公开接口 `/client-config`，包括添加服务商时预填的 Base URL、顶部公告、是否开放反馈。
+- **Cloudflare Access 免密登录**：后台放在 Zero Trust 后面时，填上团队域名、应用的 AUD 标签和允许的邮箱，中继会校验 `Cf-Access-Jwt-Assertion`（签名、签发团队、AUD、有效期），通过就直接进入；密码登录始终保留作为后备。
 - **修改管理员用户名和密码**：改完后其它已登录的地方会退出。
 
 说明：
 
-- 上面这些环境变量现在只是初始值；在后台改过之后以后台为准，保存在 `DATA_DIR/access.json`（密码用 scrypt、令牌用 SHA-256，只存哈希）。
-- `AUTH_TOKEN` 仍然有效，在后台显示为“服务器默认令牌”，只能在服务器上修改。
-- 忘记管理员密码：从 `access.json` 里删掉 `admin` 字段并重启中继，日志里会出现新的设置码。
+- 上面这些环境变量现在只是初始值；在后台改过之后以后台为准，准入相关保存在 `DATA_DIR/access.json`（密码用 scrypt、令牌用 SHA-256，只存哈希），其它设置保存在 `DATA_DIR/settings.json`。`PORT`、`HOST`、`DATA_DIR`、`MOBILE_DIR` 等启动参数仍然只能用环境变量。
+- `AUTH_TOKEN` 的值只能在服务器上修改，后台可以停用它。
+- 忘记管理员密码：从 `access.json` 里删掉 `admin` 字段并重启中继，日志里会出现新的设置码（配置了 Access 免密登录的话，忘记密码也能用 Access 进后台，只是改密码仍需旧密码）。
 
 > 后台只管“谁能连上中继”。手机能否控制某台电脑，仍然要在那台电脑上确认配对。
 

@@ -52,6 +52,15 @@ export interface UpdateStatusDTO {
   error: string | null
 }
 
+/** Settings the AnyDot admin page pushes to the apps (relay GET /client-config). */
+export interface ClientConfig {
+  /** Base URL prefilled when adding a provider. */
+  recommendedBaseUrl: string
+  /** Banner text; '' = none. */
+  announcement: string
+  feedbackEnabled: boolean
+}
+
 export interface FeedbackInput {
   message: string
   contact?: string
@@ -274,6 +283,8 @@ export interface Rpc {
   'updates.install': () => void
   /** Sent to the AnyDot relay at anydot.app, read in its admin page. */
   'feedback.send': (input: FeedbackInput) => void
+  /** Client settings from the official relay; defaults when it can't be reached. */
+  'app.clientConfig': () => ClientConfig
 
   'settings.get': () => Settings
   'settings.set': (patch: Partial<Settings>) => Settings
@@ -492,6 +503,7 @@ const RPC_ALLOWLIST: Record<RpcMethod, true> = {
   'updates.check': true,
   'updates.install': true,
   'feedback.send': true,
+  'app.clientConfig': true,
   'settings.get': true,
   'settings.set': true,
   'settings.suggestedShortcut': true,
