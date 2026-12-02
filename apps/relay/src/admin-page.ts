@@ -1,4 +1,10 @@
 import {
+  CATALOG_NAV,
+  CATALOG_NAV_CONFIG,
+  CATALOG_SCRIPT,
+  CATALOG_SECTIONS,
+} from './admin-page-catalog'
+import {
   OVERVIEW_STATS,
   USERS_NAV,
   USERS_NAV_CONFIG,
@@ -146,7 +152,7 @@ ${USERS_STYLE}
     <nav class="nav" id="nav">
       <div class="group">运营</div>
       <a href="#/overview" data-page="overview">概览</a>
-${USERS_NAV}      <a href="#/llm" data-page="llm">默认服务商</a>
+${USERS_NAV}${CATALOG_NAV}      <a href="#/llm" data-page="llm">默认服务商</a>
       <a href="#/codes" data-page="codes">兑换码<span class="badge" id="navCodes"></span></a>
       <a href="#/feedback" data-page="feedback">用户反馈<span class="badge" id="navFeedback"></span></a>
       <div class="group">接入</div>
@@ -154,7 +160,7 @@ ${USERS_NAV}      <a href="#/llm" data-page="llm">默认服务商</a>
       <a href="#/limits" data-page="limits">限流</a>
       <div class="group">配置</div>
       <a href="#/client" data-page="client">客户端配置</a>
-${USERS_NAV_CONFIG}      <a href="#/system" data-page="system">系统设置</a>
+${USERS_NAV_CONFIG}${CATALOG_NAV_CONFIG}      <a href="#/system" data-page="system">系统设置</a>
       <div class="group">安全</div>
       <a href="#/security" data-page="security">后台登录</a>
 ${USERS_NAV_SECURITY}    </nav>
@@ -360,7 +366,7 @@ ${OVERVIEW_STATS}        <div class="stats">
         </div>
       </section>
 
-${USERS_SECTIONS}
+${USERS_SECTIONS}${CATALOG_SECTIONS}
     </div>
   </div>
 </div>
@@ -766,6 +772,7 @@ ${USERS_SECTIONS}
   }
 
 ${USERS_SCRIPT}
+${CATALOG_SCRIPT}
 
   // ── start ──
   fetch(api + '/status').then(function (r) { return r.json() }).then(function (st) {

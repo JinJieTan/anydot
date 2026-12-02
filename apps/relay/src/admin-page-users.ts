@@ -78,7 +78,7 @@ export const USERS_SECTIONS = /* html */ `
         <div class="card">
           <h2>调整额度 / 会员</h2>
           <form id="udGrant" class="grid2">
-            <label class="field"><span>token（正数加到加油包，负数扣除）</span><input name="tokens" type="number" value="0"></label>
+            <label class="field"><span>点数（正数加到加油包，负数扣除）</span><input name="tokens" type="number" value="0"></label>
             <label class="field"><span>会员天数（负数为扣减）</span><input name="days" type="number" value="0"></label>
             <label class="field"><span>套餐（加天数时用）</span><select name="planId" id="udPlan"></select></label>
             <label class="field"><span>说明</span><input name="note" maxlength="100" placeholder="比如：补偿、活动赠送"></label>
@@ -122,7 +122,7 @@ export const USERS_SECTIONS = /* html */ `
       </section>
 
       <section class="page" data-page="plans" data-title="套餐">
-        <p class="lead soft">用户在网页版右上角账号里看到上架的套餐。银行卡按月自动续费；支付宝/微信每次买 1 个月，到期需要再买。每月额度在每个周期开始时重置，不结转。改价格只影响之后的新订阅，已有的自动续费保持原价。</p>
+        <p class="lead soft">用户在网页版右上角账号里看到上架的套餐。银行卡按月自动续费；支付宝/微信每次买 1 个月，到期需要再买。每月点数在每个周期开始时重置，不结转。改价格只影响之后的新订阅，已有的自动续费保持原价。</p>
         <div class="card">
           <h2 id="planFormTitle">新建套餐</h2>
           <form id="planForm" class="grid2">
@@ -130,7 +130,7 @@ export const USERS_SECTIONS = /* html */ `
             <label class="field"><span>说明（可选）</span><input name="description" maxlength="300"></label>
             <label class="field"><span>月价</span><input name="price" type="number" step="0.01" min="0.01" required></label>
             <label class="field"><span>币种（支付宝/微信建议 cny）</span><input name="currency" value="cny" maxlength="3" required></label>
-            <label class="field"><span>每月额度（token）</span><input name="monthlyTokens" type="number" min="1" required></label>
+            <label class="field"><span>每月点数</span><input name="monthlyTokens" type="number" min="1" required></label>
             <label class="field"><span>排序（小的在前）</span><input name="sort" type="number" value="0"></label>
             <label class="field" style="grid-column:1/-1"><span>可用模型（空格分隔，留空则和默认服务商一致）</span><textarea name="models"></textarea></label>
             <label class="check" style="grid-column:1/-1"><input name="active" type="checkbox" checked><span>上架（用户可以购买）</span></label>
@@ -149,7 +149,7 @@ export const USERS_SECTIONS = /* html */ `
             <label class="check"><input name="blockAliases" type="checkbox"><span>禁止邮箱别名<br><span class="soft">拒绝 name+xxx@ 和 Gmail 加点的写法（无论是否勾选，同一个邮箱都只能注册一个账号）</span></span></label>
             <label class="field"><span>只允许这些邮箱域名（空格或换行分隔，留空表示不限）</span><textarea name="allowedDomains" placeholder="qq.com gmail.com 163.com 126.com outlook.com foxmail.com"></textarea></label>
             <div class="grid2">
-              <label class="field"><span>新用户试用额度（token，0 为不送）</span><input name="trialTokens" type="number" min="0"></label>
+              <label class="field"><span>新用户试用点数（0 为不送）</span><input name="trialTokens" type="number" min="0"></label>
               <label class="field"><span>试用有效天数（0 为永久）</span><input name="trialDays" type="number" min="0"></label>
               <label class="field"><span>登录有效天数（不用多久自动退出）</span><input name="sessionDays" type="number" min="1"></label>
               <label class="field"><span>请求记录保留天数</span><input name="usageRetentionDays" type="number" min="1"></label>
@@ -599,5 +599,7 @@ export const USERS_SCRIPT = /* js */ `
     else if (page === 'plans') loadPlans()
     else if (page === 'signup' || page === 'payment') loadAcct()
     else if (page === 'audit') loadAudit()
+    else if (page === 'catalog') loadCatalog()
+    else if (page === 'webapp') loadWeb()
   }
 `
