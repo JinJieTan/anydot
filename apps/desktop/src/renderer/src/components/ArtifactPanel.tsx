@@ -1,9 +1,9 @@
 import clsx from 'clsx'
 import { Code2, ExternalLink, Eye, RotateCw, X } from 'lucide-react'
 import { useEffect, useState } from 'react'
-import { invoke, isWeb } from '../lib/api'
+import { invoke } from '../lib/api'
 import { artifactPage, useArtifact } from '../lib/artifact'
-import { attempt, useApp } from '../store/app'
+import { attempt } from '../store/app'
 import { CopyButton, Markdown } from './Markdown'
 
 const btn = 'rounded-md p-1.5 text-fg-faint hover:bg-muted hover:text-fg'
@@ -16,9 +16,7 @@ function useDark() {
     query.addEventListener('change', on)
     return () => query.removeEventListener('change', on)
   }, [query])
-  // The web app picks a theme with data-theme (see index.css); desktop never sets it.
-  const theme = useApp((s) => (isWeb ? s.settings.theme : 'system'))
-  return theme === 'system' ? systemDark : theme === 'dark'
+  return systemDark
 }
 
 /** Side panel showing an HTML / SVG / Mermaid / Markdown artifact next to the chat. */

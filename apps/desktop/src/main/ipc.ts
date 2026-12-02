@@ -15,11 +15,13 @@ import { createSkill, isSkillPath, scanSkills, skillRoots } from '@aitech/agent/
 import { schemaVersion, type Store } from '@aitech/db'
 import { loadSettings, providerHandlers, SETTINGS_KEY } from '../shared/handlers'
 import { fetchClientConfig } from '../shared/client-config'
+import { DEFAULT_WEB_URL } from '../shared/default-provider-constants'
 import { RPC_METHODS, type Rpc, type RpcMethod, type Settings } from '../shared/ipc'
 import type { BlobStore } from './blobs'
 import type { ChatService } from './chat-service'
 import { exportData, importData } from './data-transfer'
 import type { AgentHost } from './agent-host'
+import type { AccountService } from './account-service'
 import type { ArtifactServer } from './artifacts'
 import type { Logger } from './logger'
 import type { Scheduler } from './scheduler'
@@ -39,6 +41,7 @@ import { decryptKey, encryptKey, keyStorageKind } from './secrets'
 
 interface Deps {
   store: Store
+  account: AccountService
   blobs: BlobStore
   chat: ChatService
   images: ImageService
@@ -89,6 +92,7 @@ function typedHandle<K extends RpcMethod>(
 
 export function registerIpc({
   store,
+  account,
   blobs,
   chat,
   images,
@@ -144,6 +148,13 @@ export function registerIpc({
     'updates.check': () => updater.check(),
     'updates.install': () => updater.install(),
     'app.clientConfig': () => fetchClientConfig(),
+    'account.status': () => account.status(),
+    'account.login': () => account.login(),
+    'account.logout': () => account.logout(),
+    'account.redeem': (code) => account.redeem(code),
+    'account.openWeb': async () => {
+      await shell.openExternal(DEFAULT_WEB_URL)
+    },
     'feedback.send': async ({ message, contact }) => {
       const text = message.trim()
       if (!text) throw new Error('请写下反馈内容')

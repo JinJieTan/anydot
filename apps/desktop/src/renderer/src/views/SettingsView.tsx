@@ -10,9 +10,9 @@ import { RemoteTab } from '../components/Remote'
 import { SchedulesTab } from '../components/Schedules'
 import { SkillsTab } from '../components/Skills'
 import { UpdateCheck } from '../components/Updates'
+import { AccountPanel } from '../components/DesktopAccount'
 import { Badge, Button, Field, IconButton, Input, Select, Spinner, Toggle } from '../components/ui'
-import { api, invoke, isMac, isWeb } from '../lib/api'
-import { useClientConfig } from '../lib/client-config'
+import { api, invoke, isMac } from '../lib/api'
 import { attempt, succeeded, useApp } from '../store/app'
 
 type Tab =
@@ -26,18 +26,17 @@ type Tab =
   | 'data'
   | 'about'
 
-const ALL_TABS: { id: Tab; label: string; desktopOnly?: true }[] = [
+const TABS: { id: Tab; label: string }[] = [
   { id: 'providers', label: '服务商与模型' },
-  { id: 'mcp', label: 'MCP 工具', desktopOnly: true },
-  { id: 'skills', label: '技能与命令', desktopOnly: true },
-  { id: 'automation', label: 'Agent 能力', desktopOnly: true },
-  { id: 'schedules', label: '定时任务', desktopOnly: true },
-  { id: 'remote', label: '手机连接', desktopOnly: true },
+  { id: 'mcp', label: 'MCP 工具' },
+  { id: 'skills', label: '技能与命令' },
+  { id: 'automation', label: 'Agent 能力' },
+  { id: 'schedules', label: '定时任务' },
+  { id: 'remote', label: '手机连接' },
   { id: 'general', label: '通用' },
   { id: 'data', label: '数据' },
   { id: 'about', label: '关于' },
 ]
-const TABS = ALL_TABS.filter((t) => !(isWeb && t.desktopOnly))
 
 export function SettingsView() {
   const [tab, setTab] = useState<Tab>('providers')
@@ -82,9 +81,7 @@ export function SettingsView() {
 
 // ── providers ────────────────────────────────────────────────
 
-const KEY_NOTE = isWeb
-  ? 'Key 加密保存在这个浏览器里，请求直接从浏览器发往服务商。'
-  : 'Key 使用系统钥匙串加密保存在本机。'
+const KEY_NOTE = 'Key 使用系统钥匙串加密保存在本机。'
 
 const TYPE_LABEL: Record<ProviderType, string> = {
   auto: '自动识别（推荐）',
@@ -164,10 +161,8 @@ function ProviderForm({
   onSaved: (p: ProviderDTO) => void
 }) {
   const { notify } = useApp()
-  /** The web build suggests our own gateway (set in the admin page) when adding a provider. */
-  const suggestedBaseUrl = useClientConfig((s) => s.recommendedBaseUrl)
   const [name, setName] = useState(provider?.name ?? '')
-  const [baseUrl, setBaseUrl] = useState(provider?.baseUrl ?? (isWeb ? suggestedBaseUrl : ''))
+  const [baseUrl, setBaseUrl] = useState(provider?.baseUrl ?? '')
   const [apiKey, setApiKey] = useState('')
   const [type, setType] = useState<ProviderType>(provider?.type ?? 'auto')
   const [saving, setSaving] = useState(false)
@@ -239,6 +234,7 @@ function ProviderForm({
             />
           </div>
         </div>
+        <AccountPanel />
         <p className="mb-4 text-sm leading-relaxed text-fg-soft">
           AnyDot 官方提供的服务，不需要填写 Key，请求经 anydot.app 转发，用量按账号额度计算。
           这个服务商不能删除；想用自己的模型，可以另外添加服务商。
@@ -687,54 +683,36 @@ function GeneralTab() {
           <option value="dark">深色</option>
         </Select>
       </Field>
-      {!isWeb && (
-        <>
-          <Field
-            label="全局快捷键"
-            hint="默认关闭。开启后在任何应用中按下即可打开 AnyDot 并新建对话，AnyDot 在前台时再按一次会隐藏"
-          >
-            <ShortcutInput
-              value={settings.globalShortcut}
-              onChange={(globalShortcut) =>
-                void succeeded(() => updateSettings({ globalShortcut }))
-              }
-            />
-          </Field>
-          <Field
-            label={isMac ? '菜单栏图标' : '托盘图标'}
-            hint={
-              isMac
-                ? '在菜单栏显示图标，可以快速新建对话'
-                : '在托盘显示图标；开启时关闭窗口后 AnyDot 继续在后台运行（定时任务、手机连接）'
-            }
-          >
-            <Toggle
-              checked={settings.trayIcon}
-              label="显示图标"
-              onChange={(trayIcon) => void succeeded(() => updateSettings({ trayIcon }))}
-            />
-          </Field>
-          <Field label="系统通知" hint="窗口不在前台时，任务完成、出错或需要确认会弹出系统通知">
-            <Toggle
-              checked={settings.notifications}
-              label="开启系统通知"
-              onChange={(notifications) => set({ notifications })}
-            />
-          </Field>
-        </>
-      )}
-      {isWeb && (
-        <Field
-          label="API Key"
-          hint="开启后，关闭或刷新页面时会忘记所有服务商的 Key，下次打开需要重新填写。适合在公用电脑上使用。"
-        >
-          <Toggle
-            checked={settings.webForgetKeys}
-            label="关闭页面后忘记 Key"
-            onChange={(webForgetKeys) => void succeeded(() => updateSettings({ webForgetKeys }))}
-          />
-        </Field>
-      )}
+      <Field
+        label="全局快捷键"
+        hint="默认关闭。开启后在任何应用中按下即可打开 AnyDot 并新建对话，AnyDot 在前台时再按一次会隐藏"
+      >
+        <ShortcutInput
+          value={settings.globalShortcut}
+          onChange={(globalShortcut) => void succeeded(() => updateSettings({ globalShortcut }))}
+        />
+      </Field>
+      <Field
+        label={isMac ? '菜单栏图标' : '托盘图标'}
+        hint={
+          isMac
+            ? '在菜单栏显示图标，可以快速新建对话'
+            : '在托盘显示图标；开启时关闭窗口后 AnyDot 继续在后台运行（定时任务、手机连接）'
+        }
+      >
+        <Toggle
+          checked={settings.trayIcon}
+          label="显示图标"
+          onChange={(trayIcon) => void succeeded(() => updateSettings({ trayIcon }))}
+        />
+      </Field>
+      <Field label="系统通知" hint="窗口不在前台时，任务完成、出错或需要确认会弹出系统通知">
+        <Toggle
+          checked={settings.notifications}
+          label="开启系统通知"
+          onChange={(notifications) => set({ notifications })}
+        />
+      </Field>
       <Field label="默认对话模型" hint="新对话默认使用的模型">
         <Select
           value={settings.defaultModelId ?? ''}
@@ -789,9 +767,7 @@ function DataTab() {
       <section>
         <h2 className="text-sm font-semibold">备份与迁移</h2>
         <p className="mt-1 text-sm leading-relaxed text-fg-soft">
-          {isWeb
-            ? '所有对话和图片只保存在这个浏览器里，清除网站数据会一并删除，建议定期导出。导出的 zip 与桌面端通用，可以互相导入。'
-            : '所有对话和图片只保存在本机。导出的 zip 包含对话、生图记录和图片，可以在另一台电脑上导入。'}
+          所有对话和图片只保存在本机。导出的 zip 包含对话、生图记录和图片，可以在另一台电脑上导入。
           出于安全考虑，API Key 不会被导出，导入后需要重新填写。
         </p>
         <div className="mt-3 flex gap-2">
@@ -828,33 +804,9 @@ function DataTab() {
         <section>
           <h2 className="text-sm font-semibold">存储位置</h2>
           <p className="mt-1 font-mono text-xs break-all text-fg-soft">{info.db.path}</p>
-          {isWeb && <BrowserStorage />}
         </section>
       )}
     </div>
-  )
-}
-
-/** Web only: how much the browser lets us keep, and whether it may clear it. */
-function BrowserStorage() {
-  const [usage, setUsage] = useState<{ used: number; quota: number; persisted: boolean } | null>(
-    null,
-  )
-  useEffect(() => {
-    void Promise.all([navigator.storage.estimate(), navigator.storage.persisted()]).then(
-      ([e, persisted]) => setUsage({ used: e.usage ?? 0, quota: e.quota ?? 0, persisted }),
-    )
-  }, [])
-  if (!usage) return null
-  const mb = (n: number) => `${(n / 1024 / 1024).toFixed(n < 10 * 1024 * 1024 ? 1 : 0)} MB`
-  return (
-    <p className="mt-2 text-xs leading-relaxed text-fg-soft">
-      已用 {mb(usage.used)}
-      {usage.quota ? `，可用上限约 ${mb(usage.quota)}` : ''}。
-      {usage.persisted
-        ? '浏览器已同意持久保存，空间不足时不会自动清理。'
-        : '浏览器未同意持久保存，空间不足时可能被清理；Safari 在 7 天未访问后也可能清除。'}
-    </p>
   )
 }
 
@@ -869,30 +821,20 @@ function AboutTab() {
         <Spinner />
       </div>
     )
-  const rows: [string, string][] = isWeb
-    ? [
-        ['版本', info.version],
-        ['平台', '网页版'],
-        ['浏览器', info.versions.chrome],
-        ['数据库', `SQLite WASM，schema v${info.db.schemaVersion}`],
-        ['Key 存储', '浏览器本地加密（密钥不可导出）'],
-      ]
-    : [
-        ['版本', info.version],
-        ['平台', info.platform],
-        ['Electron', info.versions.electron],
-        ['Node', info.versions.node],
-        ['数据库', `schema v${info.db.schemaVersion}`],
-        ['Key 存储', info.keyStorage === 'os' ? '系统钥匙串加密' : '未加密（系统不支持钥匙串）'],
-        ['日志', info.logs],
-      ]
+  const rows: [string, string][] = [
+    ['版本', info.version],
+    ['平台', info.platform],
+    ['Electron', info.versions.electron],
+    ['Node', info.versions.node],
+    ['数据库', `schema v${info.db.schemaVersion}`],
+    ['Key 存储', info.keyStorage === 'os' ? '系统钥匙串加密' : '未加密（系统不支持钥匙串）'],
+    ['日志', info.logs],
+  ]
   return (
     <div className="max-w-xl p-6">
       <h2 className="text-base font-semibold">AnyDot</h2>
       <p className="mt-1 text-sm text-fg-soft">
-        {isWeb
-          ? '网页版：填入 Base URL 和 Key，在浏览器里使用 GPT、Claude、gpt-image 和视频模型。写代码、操作电脑等能力请下载桌面端。'
-          : '开源 AI 桌面客户端：填入 Base URL 和 Key，使用 GPT、Claude 与 gpt-image。'}
+        开源 AI 桌面客户端：对话、生图和 Agent 都在本机运行，数据默认保存在本机。
       </p>
       <dl className="mt-5 grid grid-cols-[7rem_1fr] gap-y-2 text-sm">
         {rows.map(([k, v]) => (
@@ -902,29 +844,14 @@ function AboutTab() {
           </div>
         ))}
       </dl>
-      {isWeb ? (
-        <div className="mt-5">
-          <a
-            href="https://anydot.app"
-            target="_blank"
-            rel="noreferrer"
-            className="text-sm text-accent hover:underline"
-          >
-            下载桌面端
-          </a>
-        </div>
-      ) : (
-        <>
-          <div className="mt-5">
-            <UpdateCheck />
-          </div>
-          <div className="mt-3">
-            <Button size="sm" onClick={() => void invoke('app.revealLogs')}>
-              打开日志文件夹
-            </Button>
-          </div>
-        </>
-      )}
+      <div className="mt-5">
+        <UpdateCheck />
+      </div>
+      <div className="mt-3">
+        <Button size="sm" onClick={() => void invoke('app.revealLogs')}>
+          打开日志文件夹
+        </Button>
+      </div>
     </div>
   )
 }

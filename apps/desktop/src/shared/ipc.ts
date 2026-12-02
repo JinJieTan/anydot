@@ -88,6 +88,19 @@ export interface AccountConfig {
   plans: PublicPlan[]
 }
 
+/** The AnyDot account this desktop is signed in with (for the built-in default provider). */
+export interface AccountStatusDTO {
+  signedIn: boolean
+  email?: string
+  /** Points available now. */
+  available?: number
+  planName?: string | null
+  /** Membership end, epoch ms; 0 when there is none. */
+  paidUntil?: number
+  /** The relay couldn't be reached: the login is kept, the numbers are unknown. */
+  offline?: boolean
+}
+
 export interface FeedbackInput {
   message: string
   contact?: string
@@ -167,8 +180,6 @@ export interface Settings {
   globalShortcut: string
   /** Permission mode for plain chats (projects keep their own). */
   chatPermissionMode: PermissionMode
-  /** Web app only: don't keep the key that encrypts API keys, so they are forgotten when the tab closes. */
-  webForgetKeys: boolean
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -187,7 +198,6 @@ export const DEFAULT_SETTINGS: Settings = {
   trayIcon: true,
   globalShortcut: '',
   chatPermissionMode: 'ask',
-  webForgetKeys: false,
 }
 
 export interface FileChangeDTO {
@@ -312,6 +322,13 @@ export interface Rpc {
   'updates.install': () => void
   /** Sent to the AnyDot relay at anydot.app, read in its admin page. */
   'feedback.send': (input: FeedbackInput) => void
+  'account.status': () => AccountStatusDTO
+  /** Sign in through the browser; resolves when the browser hands the token back (or rejects on timeout). */
+  'account.login': () => AccountStatusDTO
+  'account.logout': () => AccountStatusDTO
+  'account.redeem': (code: string) => AccountStatusDTO & { message: string }
+  /** Open anydot.app in the browser (plans, payment, account). */
+  'account.openWeb': () => void
   /** Client settings from the official relay; defaults when it can't be reached. */
   'app.clientConfig': () => ClientConfig
 
@@ -532,6 +549,11 @@ const RPC_ALLOWLIST: Record<RpcMethod, true> = {
   'updates.check': true,
   'updates.install': true,
   'feedback.send': true,
+  'account.status': true,
+  'account.login': true,
+  'account.logout': true,
+  'account.redeem': true,
+  'account.openWeb': true,
   'app.clientConfig': true,
   'settings.get': true,
   'settings.set': true,

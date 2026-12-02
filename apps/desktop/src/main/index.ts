@@ -18,6 +18,8 @@ import {
 import { WebSearch } from './search'
 import { ChatService } from './chat-service'
 import { seedDefaultProvider } from '../shared/default-provider'
+import { DEFAULT_RELAY_URL, DEFAULT_WEB_URL } from '../shared/default-provider-constants'
+import { AccountService } from './account-service'
 import { emit } from './events'
 import { ImageService } from './image-service'
 import { Logger } from './logger'
@@ -304,8 +306,18 @@ if (!app.requestSingleInstanceLock()) {
         emit('invalidate', { scope: 'conversations' })
       },
     )
+    const account = new AccountService({
+      store: s,
+      relayUrl: process.env.ANYDOT_RELAY_URL ?? DEFAULT_RELAY_URL,
+      webUrl: process.env.ANYDOT_WEB_URL ?? DEFAULT_WEB_URL,
+      encryptKey,
+      decryptKey,
+      openExternal: (url) => shell.openExternal(url),
+      invalidate: () => emit('invalidate', { scope: 'providers' }),
+    })
     registerIpc({
       store: s,
+      account,
       blobs,
       chat,
       images,

@@ -9,7 +9,7 @@ import type {
   Settings,
 } from '../../../shared/ipc'
 import { DEFAULT_SETTINGS } from '../../../shared/ipc'
-import { invoke, isWeb } from '../lib/api'
+import { invoke } from '../lib/api'
 
 export type View = 'chat' | 'images' | 'settings'
 /** Which sidebar tab is showing: plain chats (plus image/video) or project-scoped coding tasks. */
@@ -17,8 +17,6 @@ export type Mode = 'chat' | 'code'
 
 const MODE_KEY = 'sidebar-mode'
 function initialMode(): Mode {
-  // The web app has no Code mode (it needs local project folders).
-  if (isWeb) return 'chat'
   try {
     return localStorage.getItem(MODE_KEY) === 'code' ? 'code' : 'chat'
   } catch {

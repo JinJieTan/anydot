@@ -116,7 +116,7 @@ MOBILE_DIR=apps/mobile/dist PUBLIC_URL=http://<电脑局域网 IP>:8090 node app
 ```
 apps/desktop       Electron 桌面端（main / preload / renderer / agent 进程）
 apps/mobile        手机端 PWA（React + Vite），由中继托管在 /m/
-apps/web           网页版（anydot.app 首页）：复用桌面端界面，后端是 Web Worker + SQLite WASM
+apps/web           网页版（anydot.app 首页）：轻量的在线对话和生图，数据在账号里（relay 的数据库和 R2）
 apps/relay         中继服务（Node，打包为单个文件）
 packages/core      模型适配（Claude / GPT）、生图、视频、模拟网关
 packages/agent     Agent 循环、工具、权限策略、MCP

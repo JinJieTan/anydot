@@ -7,6 +7,3 @@ export const invoke = api.invoke.bind(api) as Api['invoke']
 export const blobUrl = api.blobUrl
 
 export const isMac = api.platform === 'darwin'
-
-/** The browser build: desktop-only features (projects, tools, MCP, phone…) are hidden. */
-export const isWeb = api.platform === 'web'

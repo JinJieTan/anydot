@@ -9,8 +9,8 @@ import {
 /**
  * The built-in "AnyDot 默认" provider: requests go to the relay at anydot.app,
  * which adds the real key server-side (apps/relay/src/default-llm.ts). The
- * app only holds a placeholder key. Shared by the web worker and the desktop
- * main process; the relay decides which of the two it serves.
+ * app holds a placeholder key until the user signs in; then the key is the
+ * account's device token (see main/account-service.ts).
  */
 
 export { DEFAULT_PROVIDER_NAME, DEFAULT_PROVIDER_URL }

@@ -2,10 +2,9 @@ import clsx from 'clsx'
 import { Folder, FolderOpen, GitBranch, GitCompare, Settings2 } from 'lucide-react'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { Attachment, ConversationDTO, PermissionMode, Rpc } from '../../../shared/ipc'
-import { AboutLink } from '../components/AboutLink'
+import { LoginNudge } from '../components/DesktopAccount'
 import { Composer } from '../components/Composer'
 import { AssistantMessage, UserMessage } from '../components/Message'
-import { AccountButton } from '../components/Account'
 import { ModelPicker, ThinkingPicker } from '../components/ModelPicker'
 import type { ToolResultPart } from '../components/ToolCall'
 import {
@@ -18,7 +17,7 @@ import {
   Textarea,
   useDismiss,
 } from '../components/ui'
-import { invoke, isMac, isWeb } from '../lib/api'
+import { invoke, isMac } from '../lib/api'
 import { useArtifact } from '../lib/artifact'
 import { activePath, siblingsOf } from '../lib/tree'
 import { attempt, succeeded, useApp } from '../store/app'
@@ -119,17 +118,14 @@ export function ChatView() {
           }}
         />
       ) : (
-        // Plain chats on the web have no tools, so there is nothing to permit.
-        !isWeb && (
-          <ModePicker
-            modes={CHAT_MODES}
-            value={settings.chatPermissionMode}
-            title="权限模式（对所有普通对话生效）"
-            onChange={(chatPermissionMode) =>
-              void useApp.getState().updateSettings({ chatPermissionMode })
-            }
-          />
-        )
+        <ModePicker
+          modes={CHAT_MODES}
+          value={settings.chatPermissionMode}
+          title="权限模式（对所有普通对话生效）"
+          onChange={(chatPermissionMode) =>
+            void useApp.getState().updateSettings({ chatPermissionMode })
+          }
+        />
       )}
     </>
   )
@@ -152,10 +148,7 @@ export function ChatView() {
     const noProviders = providers.length === 0
     return (
       <div className="flex h-full flex-col">
-        <div className="drag flex h-12 shrink-0 items-center justify-end gap-2 px-4">
-          {isWeb && <AboutLink />}
-          {isWeb && <AccountButton />}
-        </div>
+        <div className="drag h-12 shrink-0" />
         <div className="flex flex-1 flex-col items-center justify-center px-6 pb-24 max-md:px-3">
           <div className="w-full max-w-2xl">
             <div className="mb-8 flex flex-col items-center text-center">
@@ -173,24 +166,21 @@ export function ChatView() {
               )}
               {noProviders && (
                 <p className="mt-2 text-sm text-fg-soft">
-                  {isWeb
-                    ? '登录后即可使用（新用户送试用额度），也可以添加自己的服务商（填入 Base URL 和 API Key）。'
-                    : '先添加一个服务商：填入 Base URL 和 API Key 就能开始。'}
+                  先添加一个服务商：填入 Base URL 和 API Key 就能开始。
                 </p>
               )}
             </div>
             {noProviders ? (
               <div className="flex justify-center gap-3">
-                {isWeb && <AccountButton cta />}
-                <Button
-                  variant={isWeb ? 'secondary' : 'primary'}
-                  onClick={() => setView('settings')}
-                >
+                <Button variant="primary" onClick={() => setView('settings')}>
                   添加服务商
                 </Button>
               </div>
             ) : (
-              composer
+              <>
+                <LoginNudge />
+                {composer}
+              </>
             )}
             {project && conversation && !noProviders && (
               <div className="mt-3 flex justify-center">
@@ -281,19 +271,15 @@ export function ChatView() {
             <FolderOpen className="size-4" />
           </IconButton>
         ) : (
-          !isWeb && (
-            <IconButton
-              label="打开工作文件夹"
-              onClick={() =>
-                void attempt(() => invoke('conversations.revealWorkspace', conversation.id))
-              }
-            >
-              <FolderOpen className="size-4" />
-            </IconButton>
-          )
+          <IconButton
+            label="打开工作文件夹"
+            onClick={() =>
+              void attempt(() => invoke('conversations.revealWorkspace', conversation.id))
+            }
+          >
+            <FolderOpen className="size-4" />
+          </IconButton>
         )}
-        {isWeb && <AboutLink />}
-        {isWeb && <AccountButton />}
         <IconButton label="对话设置" onClick={() => setShowSettings(true)}>
           <Settings2 className="size-4" />
         </IconButton>
