@@ -1,5 +1,7 @@
 import tailwindcss from '@tailwindcss/vite'
 import react from '@vitejs/plugin-react'
+import { readFile, stat } from 'node:fs/promises'
+import { extname, join, normalize } from 'node:path'
 import { defineConfig, type Connect, type Plugin } from 'vite'
 import desktop from '../desktop/package.json' with { type: 'json' }
 import { ARTIFACT_CSP } from './src/artifact-csp'
@@ -13,6 +15,30 @@ const base = process.env.VITE_BASE ?? '/'
  * the whole app although Vite serves it from src/.
  */
 function devHeaders(): Plugin {
+  const site = join(import.meta.dirname, '../site')
+  const types: Record<string, string> = {
+    '.html': 'text/html; charset=utf-8',
+    '.svg': 'image/svg+xml',
+    '.png': 'image/png',
+    '.jpg': 'image/jpeg',
+    '.mp4': 'video/mp4',
+  }
+  // nginx serves the old landing page (apps/site) at /about/; without this Vite would answer with the app.
+  const about: Connect.NextHandleFunction = (req, res, next) => {
+    const path = decodeURIComponent((req.url ?? '/').split('?')[0]!)
+    if (path === `${base}about`) return void res.writeHead(301, { Location: `${base}about/` }).end()
+    if (!path.startsWith(`${base}about/`)) return next()
+    let rel = normalize(path.slice(`${base}about`.length)).replace(/^(\.\.[/\\])+/, '')
+    if (rel.endsWith('/')) rel += 'index.html'
+    const file = join(site, rel)
+    stat(file)
+      .then(async (st) => {
+        if (!st.isFile()) throw new Error()
+        res.writeHead(200, { 'Content-Type': types[extname(file)] ?? 'application/octet-stream' })
+        res.end(await readFile(file))
+      })
+      .catch(() => res.writeHead(404).end('not found'))
+  }
   const headers: Connect.NextHandleFunction = (req, res, next) => {
     if (req.url?.startsWith(`${base}artifact.html`))
       res.setHeader('Content-Security-Policy', ARTIFACT_CSP)
@@ -21,7 +47,10 @@ function devHeaders(): Plugin {
   }
   return {
     name: 'anydot-dev-headers',
-    configureServer: (server) => void server.middlewares.use(headers),
+    configureServer: (server) => {
+      server.middlewares.use(about)
+      server.middlewares.use(headers)
+    },
     configurePreviewServer: (server) => void server.middlewares.use(headers),
   }
 }

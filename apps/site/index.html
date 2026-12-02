@@ -177,9 +177,59 @@
           font-size: 34px;
         }
       }
+      .topbar {
+        position: sticky;
+        top: 0;
+        z-index: 10;
+        display: flex;
+        align-items: center;
+        max-width: 760px;
+        margin: 0 auto;
+        padding: 14px 20px;
+        background: color-mix(in srgb, var(--bg) 88%, transparent);
+        backdrop-filter: blur(8px);
+        -webkit-backdrop-filter: blur(8px);
+      }
+      .back {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        padding: 6px 12px 6px 8px;
+        border-radius: 8px;
+        color: var(--soft);
+        font-size: 14px;
+        text-decoration: none;
+      }
+      .back:hover {
+        background: var(--panel);
+        color: var(--fg);
+      }
+      .back svg {
+        width: 16px;
+        height: 16px;
+      }
+      .topbar + main {
+        padding-top: 48px;
+      }
     </style>
   </head>
   <body>
+    <nav class="topbar">
+      <a class="back" href="/">
+        <svg
+          viewBox="0 0 16 16"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.6"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          aria-hidden="true"
+        >
+          <path d="M10 3 5 8l5 5" />
+        </svg>
+        返回首页
+      </a>
+    </nav>
     <main>
       <svg class="mark" viewBox="40 26 116 128" aria-label="AnyDot">
         <path
