@@ -378,10 +378,8 @@ function Sidebar({ route }: { route: ReturnType<typeof useRoute> }) {
         </div>
         <div className="space-y-0.5 border-t border-line p-2 pb-[max(0.5rem,env(safe-area-inset-bottom))]">
           <AccountButton onOpen={() => setAccountOpen(true)} />
-          <div className="flex items-center justify-between px-1 text-xs text-fg-faint">
-            <a href="/about/" className="rounded px-1.5 py-1 hover:bg-muted hover:text-fg">
-              关于 AnyDot
-            </a>
+          {/* The "关于 AnyDot" link (/about/) is hidden for now. */}
+          <div className="flex items-center justify-end px-1 text-xs text-fg-faint">
             <button
               type="button"
               onClick={toggle}
