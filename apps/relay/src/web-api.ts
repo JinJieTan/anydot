@@ -236,7 +236,11 @@ export function createWebApi(d: WebApiDeps) {
         convId,
       )
       if (!last) throw new HttpError(400, '没有可以重新生成的消息')
-      text = last.text as string
+      // An edit: the last user turn again, with new words.
+      const edited = typeof body.text === 'string' ? body.text.trim() : ''
+      if (edited.length > cfg().web.maxMessageChars)
+        throw new HttpError(400, `消息太长（上限 ${cfg().web.maxMessageChars} 字）`)
+      text = edited || (last.text as string)
       mediaIds = parse<string[]>(last.media, [])
     } else {
       text = typeof body.text === 'string' ? body.text.trim() : ''

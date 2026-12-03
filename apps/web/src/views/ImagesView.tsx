@@ -94,7 +94,7 @@ export function ImagesView() {
 
   return (
     <div className="flex h-full min-w-0 flex-col">
-      <div className="flex h-12 shrink-0 items-center px-3 max-md:pl-14">
+      <div className="flex h-12 shrink-0 items-center px-3 max-md:pl-14 md:pl-[var(--top-pad,0.75rem)]">
         <h1 className="px-2 text-sm font-semibold">生图</h1>
         <UpgradeButton />
       </div>

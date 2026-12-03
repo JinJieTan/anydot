@@ -94,6 +94,12 @@ body,
 #root {
   height: 100%;
 }
+/* Phones: the visible height, not the one behind the address bar. */
+@supports (height: 100dvh) {
+  #root {
+    height: 100dvh;
+  }
+}
 
 body {
   margin: 0;
@@ -331,4 +337,18 @@ body {
 }
 textarea {
   field-sizing: content;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+  .spin {
+    animation: none;
+  }
 }

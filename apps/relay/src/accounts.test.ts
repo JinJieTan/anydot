@@ -569,6 +569,12 @@ describe('accounts over HTTP', () => {
     expect(sent[2]!.messages).toHaveLength(3)
     const after = (await a('GET', `/web/conversations/${conv.id}`)).body
     expect(after.messages).toHaveLength(4)
+    // Editing the last user turn is a regenerate with new words.
+    await a('POST', `/web/conversations/${conv.id}/chat`, { regenerate: true, text: 'edited' })
+    expect(JSON.stringify(sent[3]!.messages.at(-1))).toContain('edited')
+    const edited = (await a('GET', `/web/conversations/${conv.id}`)).body
+    expect(edited.messages).toHaveLength(4)
+    expect(edited.messages[2].text).toBe('edited')
 
     // Another account sees nothing of it.
     const b = browser()

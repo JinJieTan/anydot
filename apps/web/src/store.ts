@@ -24,6 +24,10 @@ interface State {
   conversations: Conversation[]
   toasts: Toast[]
   sidebarOpen: boolean
+  /** Desktop: the sidebar is folded away. */
+  sidebarCollapsed: boolean
+  /** Bumped to ask the composer to take focus (new chat, shortcuts). */
+  focusTick: number
   upgradeOpen: boolean
 
   loadConfig: () => Promise<void>
@@ -37,6 +41,8 @@ interface State {
   removeConversation: (id: string) => void
   notify: (text: string, error?: boolean) => void
   setSidebar: (open: boolean) => void
+  setSidebarCollapsed: (collapsed: boolean) => void
+  focusComposer: () => void
   setUpgradeOpen: (open: boolean) => void
   /** A request failed: signed out means the login ended. */
   onApiError: (err: unknown) => void
@@ -52,6 +58,8 @@ export const useApp = create<State>((set, get) => ({
   conversations: [],
   toasts: [],
   sidebarOpen: false,
+  sidebarCollapsed: localStorage.getItem('anydot.sidebar') === 'collapsed',
+  focusTick: 0,
   upgradeOpen: false,
 
   loadConfig: async () => {
@@ -115,6 +123,12 @@ export const useApp = create<State>((set, get) => ({
     )
   },
   setSidebar: (sidebarOpen) => set({ sidebarOpen }),
+  setSidebarCollapsed: (sidebarCollapsed) => {
+    if (sidebarCollapsed) localStorage.setItem('anydot.sidebar', 'collapsed')
+    else localStorage.removeItem('anydot.sidebar')
+    set({ sidebarCollapsed })
+  },
+  focusComposer: () => set((s) => ({ focusTick: s.focusTick + 1 })),
   setUpgradeOpen: (upgradeOpen) => set({ upgradeOpen }),
   onApiError: (err) => {
     if (err instanceof ApiError && err.status === 401) get().setAccount(null)
