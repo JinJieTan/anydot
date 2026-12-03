@@ -118,6 +118,8 @@ export class Payments {
     const metadata = { user_id: user.id, plan_id: plan.id, method }
     const common = {
       customer,
+      // Upgrade sessions restrict payment methods to the one selected in the app.
+      managed_payments: { enabled: false },
       client_reference_id: String(user.id),
       metadata,
       locale: 'auto',

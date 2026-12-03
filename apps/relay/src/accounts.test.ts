@@ -701,8 +701,12 @@ describe('accounts over HTTP', () => {
         stripeCalls.push(`${init?.method} ${url.replace('https://api.stripe.com/v1', '')}`)
         if (url.endsWith('/customers')) return Response.json({ id: 'cus_1' })
         if (url.endsWith('/products')) return Response.json({ id: 'prod_1' })
-        if (url.endsWith('/checkout/sessions'))
+        if (url.endsWith('/checkout/sessions')) {
+          const params = new URLSearchParams(String(init?.body))
+          expect(params.get('managed_payments[enabled]')).toBe('false')
+          expect(params.get('allowed_payment_method_types[0]')).toBe('alipay')
           return Response.json({ id: 'cs_1', url: 'https://checkout.stripe.com/x' })
+        }
       }
       return new Response('no', { status: 500 })
     }
