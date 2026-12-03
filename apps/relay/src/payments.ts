@@ -129,7 +129,7 @@ export class Payments {
       session = await this.api().call<Obj>('POST', '/checkout/sessions', {
         ...common,
         mode: 'subscription',
-        payment_method_types: ['card'],
+        allowed_payment_method_types: ['card'],
         line_items: [{ price: await this.recurringPrice(plan), quantity: 1 }],
         subscription_data: { metadata },
       })
@@ -137,7 +137,7 @@ export class Payments {
       session = await this.api().call<Obj>('POST', '/checkout/sessions', {
         ...common,
         mode: 'payment',
-        payment_method_types: [method === 'wechat' ? 'wechat_pay' : 'alipay'],
+        allowed_payment_method_types: [method === 'wechat' ? 'wechat_pay' : 'alipay'],
         ...(method === 'wechat'
           ? { payment_method_options: { wechat_pay: { client: 'web' } } }
           : {}),
