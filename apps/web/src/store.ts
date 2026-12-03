@@ -24,6 +24,7 @@ interface State {
   conversations: Conversation[]
   toasts: Toast[]
   sidebarOpen: boolean
+  upgradeOpen: boolean
 
   loadConfig: () => Promise<void>
   refreshAccount: () => Promise<AccountView | null>
@@ -36,6 +37,7 @@ interface State {
   removeConversation: (id: string) => void
   notify: (text: string, error?: boolean) => void
   setSidebar: (open: boolean) => void
+  setUpgradeOpen: (open: boolean) => void
   /** A request failed: signed out means the login ended. */
   onApiError: (err: unknown) => void
 }
@@ -50,6 +52,7 @@ export const useApp = create<State>((set, get) => ({
   conversations: [],
   toasts: [],
   sidebarOpen: false,
+  upgradeOpen: false,
 
   loadConfig: async () => {
     try {
@@ -112,6 +115,7 @@ export const useApp = create<State>((set, get) => ({
     )
   },
   setSidebar: (sidebarOpen) => set({ sidebarOpen }),
+  setUpgradeOpen: (upgradeOpen) => set({ upgradeOpen }),
   onApiError: (err) => {
     if (err instanceof ApiError && err.status === 401) get().setAccount(null)
   },

@@ -1,7 +1,9 @@
 import clsx from 'clsx'
+import { create } from 'zustand'
 import { ArrowUp, Brain, ImagePlus, Loader2, RefreshCw, Square, X } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState, type ClipboardEvent } from 'react'
 import { CopyButton, Markdown } from '../components/Markdown'
+import { UpgradeButton } from '../components/Upgrade'
 import { ModelPicker } from '../components/ModelPicker'
 import {
   api,
@@ -18,6 +20,28 @@ import { errorText, useApp } from '../store'
 
 const MODEL_KEY = 'anydot.model'
 
+/**
+ * Messages and running streams live outside the component, keyed by conversation, so a reply
+ * keeps streaming (and stays on screen) while the user looks at another conversation.
+ */
+interface ChatState {
+  msgs: Record<string, Message[]>
+  running: Record<string, AbortController>
+}
+const useChat = create<ChatState>(() => ({ msgs: {}, running: {} }))
+const EMPTY: Message[] = []
+
+const setMsgs = (convId: string, fn: (list: Message[]) => Message[]) =>
+  useChat.setState((s) => ({ msgs: { ...s.msgs, [convId]: fn(s.msgs[convId] ?? EMPTY) } }))
+
+const setRunning = (convId: string, ctl: AbortController | null) =>
+  useChat.setState((s) => {
+    const running = { ...s.running }
+    if (ctl) running[convId] = ctl
+    else delete running[convId]
+    return { running }
+  })
+
 export function ChatView({ id }: { id: string | null }) {
   const models = useApp((s) => s.models).filter((m) => m.kind === 'chat')
   const upsert = useApp((s) => s.upsertConversation)
@@ -26,13 +50,10 @@ export function ChatView({ id }: { id: string | null }) {
   const refreshAccount = useApp((s) => s.refreshAccount)
   const onApiError = useApp((s) => s.onApiError)
 
-  const [messages, setMessages] = useState<Message[]>([])
+  const messages = useChat((s) => (id ? s.msgs[id] : undefined)) ?? EMPTY
+  const streaming = useChat((s) => !!id && !!s.running[id])
   const [loading, setLoading] = useState(false)
-  const [streaming, setStreaming] = useState(false)
   const [modelId, setModelId] = useState<string | null>(() => localStorage.getItem(MODEL_KEY))
-  const abort = useRef<AbortController | null>(null)
-  /** A conversation we just created while sending: its messages are already on screen. */
-  const fresh = useRef<string | null>(null)
   const scroller = useRef<HTMLDivElement>(null)
   const stick = useRef(true)
 
@@ -40,23 +61,18 @@ export function ChatView({ id }: { id: string | null }) {
 
   // Load a conversation when it is selected.
   useEffect(() => {
-    // A conversation we just created is already streaming its first reply: leave it be.
-    if (id && fresh.current === id) {
-      fresh.current = null
-      return
-    }
-    abort.current?.abort()
-    setStreaming(false)
-    if (!id) {
-      setMessages([])
+    if (!id) return
+    // A reply is streaming into this conversation: what is on screen is newer than the server's copy.
+    if (useChat.getState().running[id]) {
+      stick.current = true
       return
     }
     let cancelled = false
     setLoading(true)
     api<{ conversation: Conversation; messages: Message[] }>('GET', `/web/conversations/${id}`)
       .then((r) => {
-        if (cancelled) return
-        setMessages(r.messages)
+        if (cancelled || useChat.getState().running[id]) return
+        setMsgs(id, () => r.messages)
         if (r.conversation.modelId) setModelId(r.conversation.modelId)
         stick.current = true
       })
@@ -83,8 +99,8 @@ export function ChatView({ id }: { id: string | null }) {
     localStorage.setItem(MODEL_KEY, m)
   }
 
-  const patchLast = useCallback((fn: (m: Message) => Message) => {
-    setMessages((list) => {
+  const patchLast = useCallback((convId: string, fn: (m: Message) => Message) => {
+    setMsgs(convId, (list) => {
       const i = list.length - 1
       return i >= 0 ? [...list.slice(0, i), fn(list[i]!)] : list
     })
@@ -97,12 +113,11 @@ export function ChatView({ id }: { id: string | null }) {
       mid: string,
     ) => {
       const ctl = new AbortController()
-      abort.current = ctl
-      setStreaming(true)
+      setRunning(convId, ctl)
       stick.current = true
       const onEvent = (e: ChatEvent) => {
         if (e.type === 'start')
-          setMessages((list) =>
+          setMsgs(convId, (list) =>
             list.map((m) =>
               m.id === 'pending-user'
                 ? { ...m, id: e.userMessageId }
@@ -111,11 +126,11 @@ export function ChatView({ id }: { id: string | null }) {
                   : m,
             ),
           )
-        else if (e.type === 'delta') patchLast((m) => ({ ...m, text: m.text + e.text }))
-        else if (e.type === 'thinking') patchLast((m) => ({ ...m, thinking: m.thinking + e.text }))
-        else if (e.type === 'error') patchLast((m) => ({ ...m, error: e.message }))
+        else if (e.type === 'delta') patchLast(convId, (m) => ({ ...m, text: m.text + e.text }))
+        else if (e.type === 'thinking') patchLast(convId, (m) => ({ ...m, thinking: m.thinking + e.text }))
+        else if (e.type === 'error') patchLast(convId, (m) => ({ ...m, error: e.message }))
         else if (e.type === 'done') {
-          patchLast((m) => ({ ...m, status: e.status, points: e.points }))
+          patchLast(convId, (m) => ({ ...m, status: e.status, points: e.points }))
           setBalance(e.balance)
           const now = Date.now()
           upsert({
@@ -134,15 +149,14 @@ export function ChatView({ id }: { id: string | null }) {
         if (!ctl.signal.aborted) {
           onApiError(err)
           // Nothing was saved: take back the placeholders.
-          setMessages((list) =>
+          setMsgs(convId, (list) =>
             list.filter((m) => m.id !== 'pending-user' && m.id !== 'pending-bot'),
           )
           notify(errorText(err), true)
           if (err instanceof ApiError && err.status === 402) void refreshAccount()
         }
       } finally {
-        setStreaming(false)
-        abort.current = null
+        if (useChat.getState().running[convId] === ctl) setRunning(convId, null)
       }
     },
     [notify, onApiError, patchLast, refreshAccount, setBalance, upsert],
@@ -158,7 +172,6 @@ export function ChatView({ id }: { id: string | null }) {
         })
         convId = r.conversation.id
         upsert(r.conversation)
-        fresh.current = convId
         location.hash = chatPath(convId)
       } catch (err) {
         onApiError(err)
@@ -167,7 +180,7 @@ export function ChatView({ id }: { id: string | null }) {
       }
     }
     const now = Date.now()
-    setMessages((list) => [
+    setMsgs(convId, (list) => [
       ...list,
       blank('pending-user', 'user', now, { text, media: mediaIds, status: 'done' }),
       blank('pending-bot', 'assistant', now + 1, { modelId: model.id }),
@@ -178,7 +191,7 @@ export function ChatView({ id }: { id: string | null }) {
 
   const regenerate = () => {
     if (!model || !id || streaming) return
-    setMessages((list) => {
+    setMsgs(id, (list) => {
       const end = list.findLastIndex((m) => m.role === 'user')
       return [
         ...list.slice(0, end + 1),
@@ -193,8 +206,8 @@ export function ChatView({ id }: { id: string | null }) {
 
   return (
     <div className="flex h-full min-w-0 flex-col">
-      <div className="flex h-12 shrink-0 items-center px-3 max-md:pl-14">
-        <ModelPicker models={models} value={model?.id ?? null} onChange={pick} />
+      <div className="flex h-12 shrink-0 items-center px-3">
+        <UpgradeButton />
       </div>
       <div
         ref={scroller}
@@ -236,7 +249,7 @@ export function ChatView({ id }: { id: string | null }) {
         streaming={streaming}
         vision={!!model?.vision}
         onSend={send}
-        onStop={() => abort.current?.abort()}
+        onStop={() => id && useChat.getState().running[id]?.abort()}
         onPick={pick}
       />
     </div>
@@ -468,9 +481,7 @@ function Composer({
             >
               <ImagePlus className="size-4" />
             </button>
-            <div className="md:hidden">
-              <ModelPicker models={models} value={model} onChange={onPick} up />
-            </div>
+            <ModelPicker models={models} value={model} onChange={onPick} up />
           </div>
           {streaming ? (
             <button

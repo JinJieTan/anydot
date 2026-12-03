@@ -2,6 +2,7 @@ import clsx from 'clsx'
 import { Download, ImageIcon, Loader2, Trash2, X } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { ModelPicker } from '../components/ModelPicker'
+import { UpgradeButton } from '../components/Upgrade'
 import { Button } from '../components/ui'
 import { api, mediaUrl, type Generation } from '../lib/api'
 import { errorText, useApp } from '../store'
@@ -95,6 +96,7 @@ export function ImagesView() {
     <div className="flex h-full min-w-0 flex-col">
       <div className="flex h-12 shrink-0 items-center px-3 max-md:pl-14">
         <h1 className="px-2 text-sm font-semibold">生图</h1>
+        <UpgradeButton />
       </div>
       <div className="flex-1 overflow-y-auto">
         <div className="mx-auto max-w-4xl space-y-5 px-4 pb-6">

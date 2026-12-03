@@ -127,7 +127,7 @@ export const USERS_SECTIONS = /* html */ `
           <h2 id="planFormTitle">新建套餐</h2>
           <form id="planForm" class="grid2">
             <label class="field"><span>名称</span><input name="name" maxlength="40" required placeholder="比如：标准版"></label>
-            <label class="field"><span>说明（可选）</span><input name="description" maxlength="300"></label>
+            <label class="field"><span>卖点说明（可选，每行一条，用户在升级弹窗里按列表显示）</span><textarea name="description" maxlength="600" rows="3" placeholder="更高的对话额度&#10;优先使用新模型"></textarea></label>
             <label class="field"><span>月价</span><input name="price" type="number" step="0.01" min="0.01" required></label>
             <label class="field"><span>币种（支付宝/微信建议 cny）</span><input name="currency" value="cny" maxlength="3" required></label>
             <label class="field"><span>每月点数</span><input name="monthlyTokens" type="number" min="1" required></label>

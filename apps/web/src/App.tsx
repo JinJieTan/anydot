@@ -14,6 +14,7 @@ import { useEffect, useState } from 'react'
 import { AccountButton, AccountDialog } from './components/Account'
 import { AuthCard } from './components/Auth'
 import { Toasts } from './components/ui'
+import { UpgradeDialog } from './components/Upgrade'
 import { api, type Conversation } from './lib/api'
 import { chatPath, useRoute } from './lib/route'
 import { errorText, useApp } from './store'
@@ -102,9 +103,18 @@ export function App() {
   return (
     <>
       {body}
+      <UpgradeRoot />
       <Toasts />
     </>
   )
+}
+
+function UpgradeRoot() {
+  const open = useApp((s) => s.upgradeOpen)
+  const close = useApp((s) => s.setUpgradeOpen)
+  const account = useApp((s) => s.account)
+  if (!open || !account) return null
+  return <UpgradeDialog onClose={() => close(false)} />
 }
 
 function Sidebar({ route }: { route: ReturnType<typeof useRoute> }) {

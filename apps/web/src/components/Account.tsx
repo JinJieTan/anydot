@@ -38,12 +38,12 @@ export function AccountDialog({ onClose }: { onClose: () => void }) {
   const config = useApp((s) => s.config)
   const setAccount = useApp((s) => s.setAccount)
   const notify = useApp((s) => s.notify)
+  const openUpgrade = useApp((s) => s.setUpgradeOpen)
   const e = data.entitlement
   const [busy, setBusy] = useState<string | null>(null)
   const [error, setError] = useState('')
   const [code, setCode] = useState('')
   const plans = data.plans.length ? data.plans : (config?.plans ?? [])
-  const methods = data.methods
 
   async function go(key: string, fn: () => Promise<void>) {
     setBusy(key)
@@ -57,16 +57,6 @@ export function AccountDialog({ onClose }: { onClose: () => void }) {
     }
   }
 
-  const buy = (planId: string, method: Method) =>
-    go(`${planId}:${method}`, async () => {
-      const r = await api<{ url: string }>('POST', '/billing/checkout', { planId, method })
-      location.href = r.url
-    })
-  const portal = () =>
-    go('portal', async () => {
-      const r = await api<{ url: string }>('POST', '/billing/portal')
-      location.href = r.url
-    })
   const redeem = (ev: FormEvent) => {
     ev.preventDefault()
     void go('redeem', async () => {
@@ -147,59 +137,16 @@ export function AccountDialog({ onClose }: { onClose: () => void }) {
         </div>
 
         {plans.length > 0 && (
-          <div className="space-y-2">
-            <div className="text-sm font-medium">{e.active ? '续费 / 更换套餐' : '开通会员'}</div>
-            {!methods.length && (
-              <p className="text-xs text-fg-soft">在线支付暂未开放，可以使用兑换码。</p>
-            )}
-            {plans.map((p) => (
-              <div key={p.id} className="rounded-xl border border-line p-3">
-                <div className="flex items-baseline justify-between gap-3">
-                  <div className="min-w-0">
-                    <div className="text-sm font-medium">{p.name}</div>
-                    <div className="text-xs text-fg-soft">
-                      每月 {short(p.monthlyTokens)} 点{p.description ? ` · ${p.description}` : ''}
-                    </div>
-                  </div>
-                  <div className="shrink-0 text-sm font-semibold">
-                    {money(p.price, p.currency)}
-                    <span className="text-xs font-normal text-fg-soft"> / 月</span>
-                  </div>
-                </div>
-                {methods.length > 0 && (
-                  <div className="mt-2 flex flex-wrap gap-2">
-                    {methods.map((m) => (
-                      <Button
-                        key={m}
-                        size="sm"
-                        variant={m === 'card' ? 'primary' : 'secondary'}
-                        loading={busy === `${p.id}:${m}`}
-                        disabled={!!busy || (m === 'card' && e.autoRenew)}
-                        onClick={() => void buy(p.id, m)}
-                        title={
-                          m === 'card'
-                            ? '每月自动扣款，可随时取消'
-                            : '一次性购买 1 个月，到期需再次购买'
-                        }
-                      >
-                        {m === 'card' ? '银行卡订阅（自动续费）' : `${METHOD[m]}买 1 个月`}
-                      </Button>
-                    ))}
-                  </div>
-                )}
-              </div>
-            ))}
-            {data.user.hasStripe && (
-              <button
-                type="button"
-                className="text-xs text-fg-soft underline-offset-2 hover:text-fg hover:underline"
-                onClick={() => void portal()}
-                disabled={!!busy}
-              >
-                {busy === 'portal' ? '正在打开…' : '管理订阅（换卡、取消自动续费、发票）'}
-              </button>
-            )}
-          </div>
+          <Button
+            variant="primary"
+            className="w-full"
+            onClick={() => {
+              onClose()
+              openUpgrade(true)
+            }}
+          >
+            {e.active ? '续费 / 更换套餐' : '升级套餐'}
+          </Button>
         )}
 
         <form onSubmit={redeem} className="flex gap-2">
