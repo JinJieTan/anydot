@@ -44,6 +44,7 @@ function devHeaders(): Plugin {
 
 export default defineConfig({
   base,
+  worker: { format: 'es' },
   plugins: [react(), tailwindcss(), devHeaders()],
   // Development: a local relay under /ctl, same origin as the app so the login cookie rides along
   server: {

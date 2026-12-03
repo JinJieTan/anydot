@@ -1,9 +1,11 @@
+import { advancedTools } from '../lib/advanced-tools'
+import { isImeKey } from '../lib/keyboard'
 import clsx from 'clsx'
-import { Download, ImageIcon, Loader2, Trash2, X } from 'lucide-react'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { Download, ImageIcon, Loader2, Trash2 } from 'lucide-react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { ModelPicker } from '../components/ModelPicker'
 import { UpgradeButton } from '../components/Upgrade'
-import { Button } from '../components/ui'
+import { Button, Modal } from '../components/ui'
 import { api, mediaUrl, type Generation } from '../lib/api'
 import { errorText, useApp } from '../store'
 
@@ -15,7 +17,7 @@ const SIZES = [
 ]
 const MODEL_KEY = 'anydot.imageModel'
 
-export function ImagesView() {
+export function ImagesView({ conversationId }: { conversationId?: string }) {
   const models = useApp((s) => s.models).filter((m) => m.kind === 'image')
   const notify = useApp((s) => s.notify)
   const onApiError = useApp((s) => s.onApiError)
@@ -25,6 +27,11 @@ export function ImagesView() {
   const [loaded, setLoaded] = useState(false)
   const [modelId, setModelId] = useState<string | null>(() => localStorage.getItem(MODEL_KEY))
   const [prompt, setPrompt] = useState('')
+  const [referenceId, setReferenceId] = useState<string>()
+  const promptField = useRef<HTMLTextAreaElement>(null)
+  useLayoutEffect(() => {
+    if (referenceId) promptField.current?.focus()
+  }, [referenceId])
   const [size, setSize] = useState('')
   const [n, setN] = useState(1)
   const [submitting, setSubmitting] = useState(false)
@@ -36,14 +43,19 @@ export function ImagesView() {
 
   const load = useCallback(async () => {
     try {
-      const r = await api<{ generations: Generation[] }>('GET', '/web/generations')
+      const r = await api<{ generations: Generation[] }>(
+        'GET',
+        conversationId
+          ? `/web/generations?conversationId=${encodeURIComponent(conversationId)}`
+          : '/web/generations',
+      )
       setItems(r.generations.filter((g) => g.kind === 'image'))
     } catch (err) {
       onApiError(err)
     } finally {
       setLoaded(true)
     }
-  }, [onApiError])
+  }, [conversationId, onApiError])
 
   useEffect(() => {
     void load()
@@ -64,6 +76,8 @@ export function ImagesView() {
     setSubmitting(true)
     try {
       const r = await api<{ generation: Generation }>('POST', '/web/generations', {
+        conversationId,
+        referenceId,
         modelId: model.id,
         prompt,
         n,
@@ -71,6 +85,7 @@ export function ImagesView() {
       })
       setItems((list) => [r.generation, ...list])
       setPrompt('')
+      setReferenceId(undefined)
     } catch (err) {
       onApiError(err)
       notify(errorText(err), true)
@@ -94,22 +109,46 @@ export function ImagesView() {
 
   return (
     <div className="flex h-full min-w-0 flex-col">
-      <div className="flex h-12 shrink-0 items-center px-3 max-md:pl-14 md:pl-[var(--top-pad,0.75rem)]">
-        <h1 className="px-2 text-sm font-semibold">生图</h1>
-        <UpgradeButton />
-      </div>
+      {!conversationId && (
+        <div className="flex h-12 shrink-0 items-center px-3 max-md:pl-14 md:pl-[var(--top-pad,0.75rem)]">
+          <h1 className="px-2 text-sm font-semibold">生图</h1>
+          <UpgradeButton />
+        </div>
+      )}
       <div className="flex-1 overflow-y-auto">
         <div className="mx-auto max-w-4xl space-y-5 px-4 pb-6">
           <div className="space-y-3 rounded-2xl border border-line bg-surface p-3">
+            {referenceId && (
+              <div className="flex items-center gap-2 text-sm">
+                <img
+                  src={mediaUrl(referenceId)}
+                  className="size-12 rounded object-cover"
+                  alt="本次修改的原图"
+                />
+                <span>编辑这张图</span>
+                <button
+                  type="button"
+                  className="ml-auto min-h-11 px-2"
+                  onClick={() => setReferenceId(undefined)}
+                >
+                  移除原图
+                </button>
+              </div>
+            )}
             <textarea
+              ref={promptField}
+              aria-label="画面描述"
               value={prompt}
               onChange={(e) => setPrompt(e.target.value)}
               onKeyDown={(e) => {
+                if (isImeKey(e.nativeEvent)) return
                 if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) void submit()
               }}
               rows={3}
               maxLength={4000}
-              placeholder="描述你想要的画面，Ctrl/⌘ + Enter 生成"
+              placeholder={
+                referenceId ? '描述希望对原图做哪些修改' : '描述你想要的画面，Ctrl/⌘ + Enter 生成'
+              }
               className="block min-h-20 w-full resize-none bg-transparent px-1 py-1 text-[15px] outline-none placeholder:text-fg-faint"
             />
             <div className="flex flex-wrap items-center gap-2">
@@ -153,7 +192,7 @@ export function ImagesView() {
                 disabled={!model || !prompt.trim()}
                 onClick={() => void submit()}
               >
-                生成
+                {referenceId ? '生成修改版' : '生成'}
               </Button>
             </div>
             {!models.length && <p className="text-sm text-fg-soft">暂时没有可用的生图模型。</p>}
@@ -173,6 +212,16 @@ export function ImagesView() {
                   <p className="min-w-0 flex-1 text-sm text-fg-soft line-clamp-2">{g.prompt}</p>
                   <button
                     type="button"
+                    className="shrink-0 rounded px-2 text-xs text-fg-soft hover:bg-muted"
+                    onClick={() => {
+                      setPrompt(g.prompt)
+                      promptField.current?.focus()
+                    }}
+                  >
+                    复用描述
+                  </button>
+                  <button
+                    type="button"
                     title="删除"
                     disabled={g.status === 'running'}
                     onClick={() => void remove(g)}
@@ -188,9 +237,27 @@ export function ImagesView() {
                   </div>
                 )}
                 {g.status === 'error' && (
-                  <p className="rounded-xl border border-red-300/50 px-3 py-2 text-sm text-red-600">
-                    生成失败：{g.error || '未知错误'}
-                  </p>
+                  <div className="rounded-xl border border-red-300/50 px-3 py-2 text-sm">
+                    <p role="status" className="text-red-600">
+                      生成失败：{g.error || '未知错误'}
+                    </p>
+                    {(advancedTools || !g.params.referenceId) && <button
+                      type="button"
+                      className="min-h-11 underline"
+                      onClick={() => {
+                        setPrompt(g.prompt)
+                        setReferenceId(g.params.referenceId)
+                        setSize(g.params.size ?? '')
+                        setN(g.params.n ?? 1)
+                        setModelId(g.modelId)
+                        if (!models.some((m) => m.id === g.modelId))
+                          notify('原模型已不可用，请确认生图模型后再试。')
+                        promptField.current?.focus()
+                      }}
+                    >
+                      恢复参数并重试
+                    </button>}
+                  </div>
                 )}
                 {g.media.length > 0 && (
                   <div
@@ -205,7 +272,10 @@ export function ImagesView() {
                       <button
                         key={id}
                         type="button"
-                        onClick={() => setOpen({ gen: g, index: i })}
+                        onClick={(event) => {
+                          event.currentTarget.focus({ preventScroll: true })
+                          setOpen({ gen: g, index: i })
+                        }}
                         className="overflow-hidden rounded-xl border border-line bg-muted"
                       >
                         <img
@@ -226,34 +296,33 @@ export function ImagesView() {
       </div>
 
       {open && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4"
-          onMouseDown={(e) => e.target === e.currentTarget && setOpen(null)}
-        >
-          <div className="absolute right-3 top-3 flex gap-2">
+        <Modal title="图片预览" wide onClose={() => setOpen(null)}>
+          <div className="flex justify-end gap-3 p-2">
+            {advancedTools && <button
+              type="button"
+              className="min-h-11 rounded-lg bg-muted px-3 text-sm"
+              onClick={() => {
+                setReferenceId(open.gen.media[open.index])
+                setOpen(null)
+              }}
+            >
+              编辑这张图
+            </button>}
             <a
               href={mediaUrl(open.gen.media[open.index]!)}
               download={`anydot-${open.gen.id.slice(0, 8)}-${open.index + 1}.png`}
-              className="rounded-full bg-white/15 p-2 text-white hover:bg-white/25"
+              className="grid size-11 place-items-center rounded-lg hover:bg-muted"
               title="下载"
             >
               <Download className="size-5" />
             </a>
-            <button
-              type="button"
-              onClick={() => setOpen(null)}
-              className="rounded-full bg-white/15 p-2 text-white hover:bg-white/25"
-              aria-label="关闭"
-            >
-              <X className="size-5" />
-            </button>
           </div>
           <img
             src={mediaUrl(open.gen.media[open.index]!)}
             alt={open.gen.prompt}
-            className="max-h-full max-w-full rounded-lg object-contain"
+            className="mx-auto max-h-[68dvh] max-w-full object-contain"
           />
-        </div>
+        </Modal>
       )}
     </div>
   )

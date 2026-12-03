@@ -1,3 +1,4 @@
+import { clearDrafts } from './lib/drafts'
 import { create } from 'zustand'
 import {
   api,
@@ -17,9 +18,12 @@ interface Toast {
 interface State {
   /** From /client-config; null until loaded, or when the relay has no accounts. */
   config: AccountConfig | null
+  accountReadFailed: boolean
   configLoaded: boolean
   /** undefined while loading, null when signed out. */
   account: AccountView | null | undefined
+  historyStatus: 'loading' | 'ready' | 'error'
+  modelStatus: 'loading' | 'ready' | 'error'
   models: ModelInfo[]
   conversations: Conversation[]
   toasts: Toast[]
@@ -49,11 +53,15 @@ interface State {
 }
 
 let toastId = 0
+let accountEpoch = 0
 
 export const useApp = create<State>((set, get) => ({
   config: null,
   configLoaded: false,
+  accountReadFailed: false,
   account: undefined,
+  historyStatus: 'loading',
+  modelStatus: 'loading',
   models: [],
   conversations: [],
   toasts: [],
@@ -71,19 +79,36 @@ export const useApp = create<State>((set, get) => ({
     }
   },
   refreshAccount: async () => {
+    const epoch = accountEpoch
     try {
       const account = await api<AccountView>('GET', '/account')
-      set({ account })
+      if (epoch !== accountEpoch) return get().account ?? null
+      get().setAccount(account)
       return account
     } catch (err) {
-      if (err instanceof ApiError && err.status === 401) set({ account: null })
-      else set((s) => ({ account: s.account ?? null }))
+      if (epoch !== accountEpoch) return get().account ?? null
+      if (err instanceof ApiError && err.status === 401) get().setAccount(null)
+      else if (get().account === undefined) set({ accountReadFailed: true })
       return null
     }
   },
   setAccount: (account) => {
-    set({ account })
-    if (!account) set({ models: [], conversations: [] })
+    const previous = get().account
+    if (account?.user.id !== previous?.user.id) {
+      accountEpoch++
+      if (previous) clearDrafts(previous.user.id)
+      set({
+        account,
+        accountReadFailed: false,
+        historyStatus: 'loading',
+        modelStatus: 'loading',
+        models: [],
+        conversations: [],
+        toasts: [],
+        upgradeOpen: false,
+        sidebarOpen: false,
+      })
+    } else set({ account, accountReadFailed: false })
   },
   setBalance: (available) =>
     set((s) =>
@@ -92,19 +117,33 @@ export const useApp = create<State>((set, get) => ({
         : s,
     ),
   loadModels: async () => {
+    set({ modelStatus: 'loading' })
+    const epoch = accountEpoch
+    const request = new AbortController()
+    const timeout = window.setTimeout(() => request.abort(), 12000)
     try {
-      const r = await api<{ models: ModelInfo[] }>('GET', '/web/models')
-      set({ models: r.models })
+      const r = await api<{ models: ModelInfo[] }>('GET', '/web/models', undefined, request.signal)
+      if (epoch === accountEpoch) set({ models: r.models, modelStatus: 'ready' })
     } catch (err) {
-      get().onApiError(err)
+      if (epoch === accountEpoch) {
+        set({ modelStatus: 'error' })
+        get().onApiError(err)
+      }
+    } finally {
+      window.clearTimeout(timeout)
     }
   },
   loadConversations: async () => {
+    set({ historyStatus: 'loading' })
+    const epoch = accountEpoch
     try {
       const r = await api<{ conversations: Conversation[] }>('GET', '/web/conversations')
-      set({ conversations: r.conversations })
+      if (epoch === accountEpoch) set({ conversations: r.conversations, historyStatus: 'ready' })
     } catch (err) {
-      get().onApiError(err)
+      if (epoch === accountEpoch) {
+        set({ historyStatus: 'error' })
+        get().onApiError(err)
+      }
     }
   },
   upsertConversation: (c) =>

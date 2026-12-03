@@ -82,18 +82,38 @@ export interface ModelInfo {
 }
 
 export interface Conversation {
+  match?: { messageId: string; excerpt: string }
+  projectId?: string | null
+  temporary?: boolean
+  parentId?: string | null
+  parentMessageId?: string | null
   id: string
   title: string
   modelId: string
+  archived: boolean
   pinned: boolean
   createdAt: number
   updatedAt: number
+}
+
+export interface CitationRef {
+  messageId: string
+  url: string
+}
+
+export interface WebSource {
+  title: string
+  url: string
+  description: string
+  excerptProvider?: 'brave'
+  excerpt?: string
 }
 
 export interface Message {
   id: string
   role: 'user' | 'assistant'
   text: string
+  sources?: WebSource[]
   thinking: string
   /** Media ids of attached images. */
   media: string[]
@@ -109,7 +129,7 @@ export interface Generation {
   kind: 'image' | 'video'
   modelId: string
   prompt: string
-  params: { n?: number; size?: string }
+  params: { n?: number; size?: string; referenceId?: string }
   status: 'running' | 'done' | 'error'
   media: string[]
   points: number
@@ -133,9 +153,15 @@ async function fail(r: Response): Promise<never> {
 }
 
 /** A JSON request to the relay with the login cookie. */
-export async function api<T>(method: string, path: string, body?: unknown): Promise<T> {
+export async function api<T>(
+  method: string,
+  path: string,
+  body?: unknown,
+  signal?: AbortSignal,
+): Promise<T> {
   const r = await fetch(`${RELAY}${path}`, {
     method,
+    signal,
     credentials: 'include',
     headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
     body: body === undefined ? undefined : JSON.stringify(body),
@@ -158,7 +184,12 @@ export async function uploadImage(file: File): Promise<{ id: string; mime: strin
 }
 
 export type ChatEvent =
-  | { type: 'start'; userMessageId: string; assistantMessageId: string }
+  | {
+      type: 'start'
+      userMessageId: string
+      assistantMessageId: string
+      sources?: Message['sources']
+    }
   | { type: 'delta'; text: string }
   | { type: 'thinking'; text: string }
   | { type: 'error'; message: string }
@@ -167,7 +198,7 @@ export type ChatEvent =
 /** Sends a message and reports the reply as it streams. Rejects before the stream starts on errors. */
 export async function streamChat(
   conversationId: string,
-  body: { text?: string; mediaIds?: string[]; modelId: string; regenerate?: boolean },
+  body: { text?: string; mediaIds?: string[]; modelId: string; regenerate?: boolean; useAutomaticMemory?: boolean; verifyCitation?: CitationRef },
   onEvent: (e: ChatEvent) => void,
   signal: AbortSignal,
 ): Promise<void> {
@@ -182,6 +213,7 @@ export async function streamChat(
   const reader = r.body.getReader()
   const decoder = new TextDecoder()
   let buf = ''
+  let completed = false
   for (;;) {
     const { done, value } = await reader.read()
     if (done) break
@@ -193,10 +225,13 @@ export async function streamChat(
       const line = chunk.split('\n').find((l) => l.startsWith('data:'))
       if (!line) continue
       try {
-        onEvent(JSON.parse(line.slice(5)) as ChatEvent)
+        const event = JSON.parse(line.slice(5)) as ChatEvent
+        if (event.type === 'done') completed = true
+        onEvent(event)
       } catch {
         // a partial or foreign line
       }
     }
   }
+  if (!completed) throw new Error('回复连接中断，可以重新生成')
 }

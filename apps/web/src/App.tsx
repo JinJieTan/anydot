@@ -1,5 +1,9 @@
+import { isImeKey } from './lib/keyboard'
+import { FolderOpen } from 'lucide-react'
 import clsx from 'clsx'
 import {
+  Archive,
+  ArchiveRestore,
   ImageIcon,
   Menu,
   MessageSquarePlus,
@@ -17,13 +21,16 @@ import {
 } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
+import { MoveConversation } from './components/MoveConversation'
 import { AccountButton, AccountDialog } from './components/Account'
 import { AuthCard } from './components/Auth'
 import { Button, Modal, Toasts } from './components/ui'
 import { UpgradeDialog } from './components/Upgrade'
 import { api, type Conversation } from './lib/api'
-import { chatPath, useRoute } from './lib/route'
+import { chatPath, focusMessage, useRoute } from './lib/route'
 import { errorText, useApp } from './store'
+import { SharedChat } from './views/Share'
+import { ProjectsView } from './views/ProjectsView'
 import { ChatView } from './views/ChatView'
 import { DesktopAuthorize } from './views/DesktopAuthorize'
 import { ImagesView } from './views/ImagesView'
@@ -54,6 +61,7 @@ const THEME_LABEL = { light: '浅色', dark: '深色', system: '跟随系统' } 
 export function App() {
   const account = useApp((s) => s.account)
   const config = useApp((s) => s.config)
+  const accountReadFailed = useApp((s) => s.accountReadFailed)
   const configLoaded = useApp((s) => s.configLoaded)
   const loadConfig = useApp((s) => s.loadConfig)
   const refreshAccount = useApp((s) => s.refreshAccount)
@@ -62,6 +70,8 @@ export function App() {
   const notify = useApp((s) => s.notify)
   const conversations = useApp((s) => s.conversations)
   const collapsed = useApp((s) => s.sidebarCollapsed)
+  const drawerOpen = useApp((s) => s.sidebarOpen)
+  const mobile = useIsMobile()
   const route = useRoute()
 
   // The tab says which conversation it holds.
@@ -100,7 +110,7 @@ export function App() {
     })
   }, [loadConfig, refreshAccount, notify])
 
-  const signedIn = !!account
+  const signedIn = account?.user.id
   useEffect(() => {
     if (!signedIn) return
     void loadModels()
@@ -108,7 +118,24 @@ export function App() {
   }, [signedIn, loadModels, loadConversations])
 
   let body
-  if (account === undefined || !configLoaded)
+  if (route.name === 'shared') body = <SharedChat key={route.token} token={route.token} />
+  else if (account === undefined && accountReadFailed)
+    body = (
+      <div className="flex h-full flex-col items-center justify-center gap-3 px-4 text-center">
+        <p role="alert">暂时无法连接账号服务，请检查网络后重试。</p>
+        <button
+          type="button"
+          className="min-h-11 rounded-lg bg-muted px-4"
+          onClick={() => {
+            void loadConfig()
+            void refreshAccount()
+          }}
+        >
+          重新连接
+        </button>
+      </div>
+    )
+  else if (account === undefined || !configLoaded)
     body = (
       <div className="flex h-full items-center justify-center">
         <img src="logo-mark.svg" alt="" className="pulse-soft size-10" />
@@ -119,13 +146,23 @@ export function App() {
     body = <DesktopAuthorize port={route.port} state={route.state} />
   else
     body = (
-      <div className="flex h-full">
+      <div key={account.user.id} className="flex h-full">
         <Sidebar route={route} />
-        <main className={clsx('min-w-0 flex-1', collapsed && 'md:[--top-pad:3.5rem]')}>
-          {route.name === 'images' ? (
+        <main
+          inert={mobile && drawerOpen}
+          className={clsx('min-w-0 flex-1', collapsed && 'md:[--top-pad:3.5rem]')}
+        >
+          {route.name === 'projects' ? (
+            <ProjectsView />
+          ) : route.name === 'images' ? (
             <ImagesView />
           ) : (
-            <ChatView id={route.name === 'chat' ? route.id : null} />
+            <ChatView
+              key={route.name === 'chat' && route.temporary ? 'temporary' : 'normal'}
+              temporary={route.name === 'chat' && !!route.temporary}
+              id={route.name === 'chat' ? route.id : null}
+              messageId={route.name === 'chat' ? route.messageId : undefined}
+            />
           )}
         </main>
       </div>
@@ -191,6 +228,8 @@ function groupConversations(list: Conversation[]) {
 
 function Sidebar({ route }: { route: ReturnType<typeof useRoute> }) {
   const conversations = useApp((s) => s.conversations)
+  const historyStatus = useApp((s) => s.historyStatus)
+  const loadConversations = useApp((s) => s.loadConversations)
   const open = useApp((s) => s.sidebarOpen)
   const setOpen = useApp((s) => s.setSidebar)
   const collapsed = useApp((s) => s.sidebarCollapsed)
@@ -199,6 +238,7 @@ function Sidebar({ route }: { route: ReturnType<typeof useRoute> }) {
   const [account, setAccountOpen] = useState(false)
   const { theme, toggle } = useTheme()
   const [query, setQuery] = useState('')
+  const [archive, setArchive] = useState(false)
   const search = useRef<HTMLInputElement>(null)
   const aside = useRef<HTMLElement>(null)
   const menuButton = useRef<HTMLButtonElement>(null)
@@ -210,20 +250,46 @@ function Sidebar({ route }: { route: ReturnType<typeof useRoute> }) {
   // The drawer is a dialog of sorts: Esc closes it, focus moves in and comes back out.
   useEffect(() => {
     if (!open) return
-    aside.current?.focus()
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && setOpen(false)
+    if (!mobile) {
+      setOpen(false)
+      return
+    }
+    const drawer = aside.current
+    drawer?.focus()
+    const onKey = (e: KeyboardEvent) => {
+      if (isImeKey(e)) return
+      if (!drawer || document.querySelector('dialog[open]')) return
+      if (e.key === 'Escape') setOpen(false)
+      if (e.key !== 'Tab' || !drawer.contains(document.activeElement)) return
+      const controls = [
+        ...drawer.querySelectorAll<HTMLElement>(
+          'a[href],button:not(:disabled),input:not(:disabled)',
+        ),
+      ].filter((el) => el.tabIndex >= 0 && el.getClientRects().length)
+      const first = controls[0]
+      const last = controls.at(-1)
+      const focused = document.activeElement
+      if (e.shiftKey && (focused === first || focused === drawer)) {
+        e.preventDefault()
+        last?.focus()
+      } else if (!e.shiftKey && focused === last) {
+        e.preventDefault()
+        first?.focus()
+      }
+    }
     window.addEventListener('keydown', onKey)
     const button = menuButton.current
     return () => {
       window.removeEventListener('keydown', onKey)
       button?.focus()
     }
-  }, [open, setOpen])
+  }, [mobile, open, setOpen])
 
   // Shortcuts: ⌘/Ctrl+K searches, ⌘/Ctrl+Shift+O starts a new chat.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (!(e.metaKey || e.ctrlKey) || e.altKey) return
+      if (isImeKey(e)) return
+      if (!(e.metaKey || e.ctrlKey) || e.altKey || document.querySelector('dialog[open]')) return
       const k = e.key.toLowerCase()
       if (k === 'k' && !e.shiftKey) {
         e.preventDefault()
@@ -240,15 +306,43 @@ function Sidebar({ route }: { route: ReturnType<typeof useRoute> }) {
     return () => window.removeEventListener('keydown', onKey)
   }, [focusComposer, setCollapsed, setOpen])
 
-  const q = query.trim().toLowerCase()
+  const q = query.trim()
+  const [result, setResult] = useState<{
+    query: string
+    items: Conversation[]
+    error?: string
+  } | null>(null)
+  const [attempt, setAttempt] = useState(0)
+  useEffect(() => {
+    setResult(null)
+    if (!q) return
+    const ctl = new AbortController()
+    const timer = setTimeout(() => {
+      void api<{ conversations: Conversation[] }>(
+        'GET',
+        `/web/conversations?q=${encodeURIComponent(q)}`,
+        undefined,
+        ctl.signal,
+      )
+        .then(({ conversations: items }) => {
+          if (!ctl.signal.aborted) setResult({ query: q, items })
+        })
+        .catch((err: unknown) => {
+          if (!ctl.signal.aborted) setResult({ query: q, items: [], error: errorText(err) })
+        })
+    }, 180)
+    return () => {
+      clearTimeout(timer)
+      ctl.abort()
+    }
+  }, [q, attempt, conversations])
+  const found = result?.query === q ? result : null
   const groups = useMemo(
     () =>
       groupConversations(
-        q
-          ? conversations.filter((c) => (c.title || '新对话').toLowerCase().includes(q))
-          : conversations,
+        q ? (found?.items ?? []) : conversations.filter((c) => !!c.archived === archive),
       ),
-    [conversations, q],
+    [q, found, conversations, archive],
   )
 
   const activeId = route.name === 'chat' ? route.id : null
@@ -258,6 +352,9 @@ function Sidebar({ route }: { route: ReturnType<typeof useRoute> }) {
     <>
       <button
         ref={menuButton}
+        inert={mobile && open}
+        aria-controls="history-sidebar"
+        aria-expanded={mobile ? open : !collapsed}
         type="button"
         aria-label={mobile ? '菜单' : '展开侧栏'}
         title={mobile ? undefined : '展开侧栏'}
@@ -274,6 +371,10 @@ function Sidebar({ route }: { route: ReturnType<typeof useRoute> }) {
       )}
       <aside
         ref={aside}
+        id="history-sidebar"
+        role={mobile && open ? 'dialog' : undefined}
+        aria-modal={mobile && open ? true : undefined}
+        aria-label="会话导航"
         tabIndex={-1}
         // Offscreen on phones: out of the tab order too.
         inert={mobile && !open}
@@ -307,12 +408,22 @@ function Sidebar({ route }: { route: ReturnType<typeof useRoute> }) {
         <nav className="space-y-0.5 px-2 pb-2">
           <a
             href={chatPath(null)}
-            onClick={focusComposer}
+            onClick={() => {
+              setOpen(false)
+              focusComposer()
+            }}
             title="新对话 (Ctrl/⌘+Shift+O)"
             className="flex h-9 items-center gap-2 rounded-lg px-2.5 text-sm hover:bg-muted"
           >
             <MessageSquarePlus className="size-4" />
             新对话
+          </a>
+          <a
+            className="flex h-9 items-center gap-2 rounded-lg px-2.5 text-sm hover:bg-muted"
+            href="#/projects"
+          >
+            <FolderOpen className="size-4" />
+            项目
           </a>
           <a
             href="#/images"
@@ -333,15 +444,17 @@ function Sidebar({ route }: { route: ReturnType<typeof useRoute> }) {
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               onKeyDown={(e) => {
+                if (isImeKey(e.nativeEvent)) return
                 if (e.key === 'Escape') {
                   setQuery('')
                   e.currentTarget.blur()
                 }
               }}
-              placeholder="搜索对话"
+              maxLength={256}
+              placeholder="搜索标题或聊天内容"
               aria-label="搜索对话"
               title="搜索 (Ctrl/⌘+K)"
-              className="h-8 w-full rounded-lg border border-transparent bg-muted pl-8 pr-7 text-sm outline-none placeholder:text-fg-faint focus:border-line-strong"
+              className="h-11 text-base md:h-8 md:text-sm w-full rounded-lg border border-transparent bg-muted pl-8 pr-7 outline-none placeholder:text-fg-faint focus:border-line-strong"
             />
             {query && (
               <button
@@ -359,6 +472,18 @@ function Sidebar({ route }: { route: ReturnType<typeof useRoute> }) {
           </label>
         </div>
         <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-2">
+          <button
+            type="button"
+            aria-pressed={archive}
+            onClick={() => {
+              setArchive(!archive)
+              setQuery('')
+            }}
+            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-sm text-fg-soft hover:bg-muted"
+          >
+            <Archive className="size-4" />
+            {archive ? '返回聊天记录' : '已归档'}
+          </button>
           {groups.map(([label, items]) => (
             <section key={label}>
               <h3 className="px-2.5 pb-1 pt-3 text-xs font-normal text-fg-faint">{label}</h3>
@@ -369,10 +494,42 @@ function Sidebar({ route }: { route: ReturnType<typeof useRoute> }) {
               </div>
             </section>
           ))}
-          {conversations.length === 0 && (
-            <p className="px-2.5 py-3 text-xs text-fg-faint">还没有对话</p>
+          {!q && historyStatus === 'error' && (
+            <div role="alert" className="px-2.5 py-2 text-sm">
+              无法加载对话列表。
+              <button
+                type="button"
+                className="min-h-11 px-2 underline"
+                onClick={() => void loadConversations()}
+              >
+                重试加载列表
+              </button>
+            </div>
           )}
-          {conversations.length > 0 && groups.length === 0 && (
+          {!q && historyStatus === 'loading' && groups.length === 0 && (
+            <p role="status" className="px-2.5 py-3 text-xs text-fg-faint">
+              正在加载对话…
+            </p>
+          )}
+          {!q && historyStatus === 'ready' && groups.length === 0 && (
+            <p className="px-2.5 py-3 text-xs text-fg-faint">
+              {archive ? '没有已归档的对话' : '还没有对话'}
+            </p>
+          )}
+          {q && !found && (
+            <p role="status" className="p-2.5 text-xs text-fg-soft">
+              搜索中…
+            </p>
+          )}
+          {found?.error && (
+            <p role="alert" className="p-2.5 text-sm text-fg-soft">
+              {found.error}{' '}
+              <button className="underline" onClick={() => setAttempt((a) => a + 1)}>
+                重试
+              </button>
+            </p>
+          )}
+          {q && found && !found.error && groups.length === 0 && (
             <p className="px-2.5 py-3 text-xs text-fg-faint">没有匹配的对话</p>
           )}
         </div>
@@ -398,15 +555,18 @@ function Sidebar({ route }: { route: ReturnType<typeof useRoute> }) {
 }
 
 function ConversationRow({ c, active }: { c: Conversation; active: boolean }) {
+  const closeDrawer = useApp((s) => s.setSidebar)
   const upsert = useApp((s) => s.upsertConversation)
   const remove = useApp((s) => s.removeConversation)
   const notify = useApp((s) => s.notify)
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null)
+  const menuTrigger = useRef<HTMLButtonElement>(null)
+  const [moving, setMoving] = useState(false)
   const [renaming, setRenaming] = useState(false)
   const [confirming, setConfirming] = useState(false)
   const [busy, setBusy] = useState(false)
 
-  const patch = async (body: Partial<Pick<Conversation, 'title' | 'pinned'>>) => {
+  const patch = async (body: Partial<Pick<Conversation, 'title' | 'pinned' | 'archived'>>) => {
     try {
       const r = await api<{ conversation: Conversation }>(
         'PATCH',
@@ -435,7 +595,8 @@ function ConversationRow({ c, active }: { c: Conversation; active: boolean }) {
   return (
     <div
       className={clsx(
-        'group relative flex h-9 items-center rounded-lg pr-1 text-sm hover:bg-muted',
+        'group relative flex h-11 md:h-9 items-center rounded-lg pr-1 text-sm hover:bg-muted',
+        c.match && 'min-h-14',
         (active || menu) && 'bg-muted',
         active && 'font-medium',
       )}
@@ -450,17 +611,35 @@ function ConversationRow({ c, active }: { c: Conversation; active: boolean }) {
         />
       ) : (
         <a
-          href={chatPath(c.id)}
+          href={chatPath(c.id) + (c.match ? `/message/${c.match.messageId}` : '')}
+          onClick={(event) => {
+            if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return
+            closeDrawer(false)
+            const hit = c.match
+            if (hit && location.hash === event.currentTarget.hash) {
+              event.preventDefault()
+              requestAnimationFrame(() => focusMessage(hit.messageId))
+            }
+          }}
           title={c.title || '新对话'}
           className="flex min-w-0 flex-1 items-center gap-1.5 self-stretch px-2.5"
         >
+          {c.archived && <Archive aria-label="已归档" className="size-3 shrink-0 text-fg-faint" />}
           {c.pinned && <Pin className="size-3 shrink-0 text-fg-faint" />}
-          <span className="truncate">{c.title || '新对话'}</span>
+          <span className="min-w-0">
+            <span className="block truncate">{c.title || '新对话'}</span>
+            {c.match && (
+              <span className="block truncate text-xs font-normal text-fg-soft">
+                {c.match.excerpt}
+              </span>
+            )}
+          </span>
         </a>
       )}
       {!renaming && (
         <button
           type="button"
+          ref={menuTrigger}
           aria-label="更多操作"
           aria-haspopup="menu"
           aria-expanded={!!menu}
@@ -469,7 +648,7 @@ function ConversationRow({ c, active }: { c: Conversation; active: boolean }) {
             setMenu(menu ? null : { x: r.right, y: r.bottom })
           }}
           className={clsx(
-            'shrink-0 rounded p-1 text-fg-faint hover:text-fg focus-visible:opacity-100 md:opacity-0 md:group-hover:opacity-100',
+            'grid size-11 place-items-center shrink-0 rounded p-1 md:size-auto text-fg-faint hover:text-fg focus-visible:opacity-100 md:opacity-0 md:group-hover:opacity-100',
             menu && 'opacity-100 md:opacity-100',
           )}
         >
@@ -479,6 +658,7 @@ function ConversationRow({ c, active }: { c: Conversation; active: boolean }) {
       {menu && (
         <RowMenu
           at={menu}
+          restoreFocus={() => menuTrigger.current?.focus()}
           onClose={() => setMenu(null)}
           items={[
             {
@@ -486,9 +666,24 @@ function ConversationRow({ c, active }: { c: Conversation; active: boolean }) {
               icon: c.pinned ? PinOff : Pin,
               run: () => void patch({ pinned: !c.pinned }),
             },
+            {
+              label: c.archived ? '取消归档' : '归档',
+              icon: c.archived ? ArchiveRestore : Archive,
+              run: () => void patch({ archived: !c.archived }),
+            },
+            { label: '移动到项目', icon: FolderOpen, run: () => setMoving(true) },
             { label: '重命名', icon: Pencil, run: () => setRenaming(true) },
             { label: '删除', icon: Trash2, danger: true, run: () => setConfirming(true) },
           ]}
+        />
+      )}
+      {moving && (
+        <MoveConversation
+          conversation={c}
+          close={() => {
+            setMoving(false)
+            menuTrigger.current?.focus()
+          }}
         />
       )}
       {confirming &&
@@ -538,7 +733,8 @@ function RenameInput({ initial, onDone }: { initial: string; onDone: (title: str
       onChange={(e) => setValue(e.target.value)}
       onBlur={() => finish(true)}
       onKeyDown={(e) => {
-        if (e.key === 'Enter' && !e.nativeEvent.isComposing) finish(true)
+        if (isImeKey(e.nativeEvent)) return
+        if (e.key === 'Enter') finish(true)
         else if (e.key === 'Escape') finish(false)
       }}
       className="mx-1 h-7 min-w-0 flex-1 rounded-md border border-line-strong bg-surface px-2 text-sm outline-none focus:border-accent"
@@ -556,9 +752,11 @@ interface MenuItem {
 /** A small menu next to a button; rendered on <body> because the drawer is transformed. */
 function RowMenu({
   at,
+  restoreFocus,
   items,
   onClose,
 }: {
+  restoreFocus: () => void
   at: { x: number; y: number }
   items: MenuItem[]
   onClose: () => void
@@ -569,19 +767,17 @@ function RowMenu({
     const away = (e: PointerEvent) => {
       if (!box.current?.contains(e.target as Node)) onClose()
     }
-    const key = (e: KeyboardEvent) => e.key === 'Escape' && onClose()
     document.addEventListener('pointerdown', away)
-    window.addEventListener('keydown', key)
     window.addEventListener('resize', onClose)
     return () => {
       document.removeEventListener('pointerdown', away)
-      window.removeEventListener('keydown', key)
       window.removeEventListener('resize', onClose)
     }
   }, [onClose])
   const width = 160
   const left = Math.max(8, Math.min(at.x - width, innerWidth - width - 8))
-  const top = Math.min(at.y + 4, innerHeight - items.length * 36 - 16)
+  const rowHeight = innerWidth < 768 ? 44 : 36
+  const top = Math.max(8, Math.min(at.y + 4, innerHeight - items.length * rowHeight - 16))
   return createPortal(
     <div
       ref={box}
@@ -591,7 +787,11 @@ function RowMenu({
       onKeyDown={(e) => {
         const b = [...(box.current?.querySelectorAll('button') ?? [])]
         const i = b.indexOf(document.activeElement as HTMLButtonElement)
-        if (e.key === 'ArrowDown') b[(i + 1) % b.length]?.focus()
+        if (e.key === 'Escape') {
+          e.stopPropagation()
+          onClose()
+          restoreFocus()
+        } else if (e.key === 'ArrowDown') b[(i + 1) % b.length]?.focus()
         else if (e.key === 'ArrowUp') b[(i - 1 + b.length) % b.length]?.focus()
         else return
         e.preventDefault()
@@ -607,7 +807,7 @@ function RowMenu({
             run()
           }}
           className={clsx(
-            'flex h-9 w-full items-center gap-2 rounded-lg px-2.5 text-sm outline-none hover:bg-muted focus-visible:bg-muted',
+            'flex h-11 md:h-9 w-full items-center gap-2 rounded-lg px-2.5 text-sm outline-none hover:bg-muted focus-visible:bg-muted',
             danger && 'text-red-600',
           )}
         >

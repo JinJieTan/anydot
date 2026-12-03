@@ -281,6 +281,48 @@ const MIGRATIONS = [
   );
   CREATE INDEX generations_user ON generations(user_id, created_at);
   `,
+  /* 5: archived conversations remain searchable and recoverable */
+  `ALTER TABLE conversations ADD COLUMN archived INTEGER NOT NULL DEFAULT 0;`,
+  `CREATE TABLE conversation_shares (
+    token TEXT PRIMARY KEY,
+    conversation_id TEXT NOT NULL UNIQUE REFERENCES conversations(id) ON DELETE CASCADE,
+    snapshot TEXT NOT NULL
+  );`,
+  `ALTER TABLE conversations ADD COLUMN parent_id TEXT REFERENCES conversations(id) ON DELETE SET NULL;
+   ALTER TABLE conversations ADD COLUMN parent_message_id TEXT;
+   CREATE INDEX conversation_branches ON conversations(parent_id, parent_message_id);`,
+  `ALTER TABLE generations ADD COLUMN conversation_id TEXT REFERENCES conversations(id) ON DELETE SET NULL;
+   CREATE INDEX generations_conversation ON generations(conversation_id, created_at);`,
+  `ALTER TABLE conversations ADD COLUMN temporary_until INTEGER NOT NULL DEFAULT 0;`,
+  `CREATE TABLE conversation_documents (
+    id TEXT PRIMARY KEY, conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+    name TEXT NOT NULL, content TEXT NOT NULL, created_at INTEGER NOT NULL
+  ); CREATE INDEX documents_conversation ON conversation_documents(conversation_id);`,
+  `CREATE TABLE chat_projects(id TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, name TEXT NOT NULL, instructions TEXT NOT NULL);
+   ALTER TABLE conversations ADD COLUMN project_id TEXT REFERENCES chat_projects(id) ON DELETE SET NULL;
+   CREATE INDEX conversations_project ON conversations(project_id);`,
+  `CREATE TABLE chat_preferences(user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE, enabled INTEGER NOT NULL, notes TEXT NOT NULL);`,
+  `CREATE TABLE canvas_versions(message_id TEXT NOT NULL REFERENCES messages(id) ON DELETE CASCADE, version INTEGER NOT NULL, content TEXT NOT NULL, created_at INTEGER NOT NULL, PRIMARY KEY(message_id,version));`,
+  `CREATE TABLE project_documents (
+    id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES chat_projects(id) ON DELETE CASCADE,
+    name TEXT NOT NULL, content TEXT NOT NULL, created_at INTEGER NOT NULL
+  ); CREATE INDEX documents_project ON project_documents(project_id);`,
+  `ALTER TABLE chat_preferences ADD COLUMN remember INTEGER NOT NULL DEFAULT 0;
+   CREATE TABLE chat_memories(id TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, note TEXT NOT NULL, UNIQUE(user_id, note));`,
+  `ALTER TABLE messages ADD COLUMN sources TEXT NOT NULL DEFAULT '[]';`,
+  `CREATE TABLE research_tasks(conversation_id TEXT PRIMARY KEY REFERENCES conversations(id) ON DELETE CASCADE, status TEXT NOT NULL, steps TEXT NOT NULL);`,
+  `ALTER TABLE chat_preferences ADD COLUMN auto_remember INTEGER NOT NULL DEFAULT 0;
+   ALTER TABLE chat_memories ADD COLUMN inferred INTEGER NOT NULL DEFAULT 0;`,
+  `ALTER TABLE chat_memories ADD COLUMN category TEXT;
+   UPDATE chat_memories SET category = CASE
+     WHEN lower(note) IN ('简洁的回答','详细的回答','concise answers','detailed answers') THEN 'verbosity'
+     WHEN lower(note) IN ('公制单位','英制单位','metric units','imperial units') THEN 'units'
+     WHEN lower(note) IN ('用中文回答','用英文回答','用英语回答','用日语回答','answers in english','answers in chinese','answers in japanese') THEN 'language'
+   END WHERE inferred = 1;
+   DELETE FROM chat_memories WHERE category IS NOT NULL AND rowid NOT IN (
+     SELECT max(rowid) FROM chat_memories WHERE category IS NOT NULL GROUP BY user_id, category
+   );
+   CREATE UNIQUE INDEX chat_memories_category ON chat_memories(user_id, category);`,
 ]
 
 /** Opens (or creates) anydot.db in `dataDir`; ':memory:' for tests. */

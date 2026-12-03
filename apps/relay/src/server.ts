@@ -595,6 +595,7 @@ export async function startRelay(
     access,
     close: () =>
       new Promise((r) => {
+        webApi.stopBackgroundWork()
         access.flush()
         defaultLlm.codes.flush()
         clearInterval(housekeepingTimer)

@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Accounts, weakPassword } from './accounts'
 import { Billing, DAY, MONTH } from './billing'
 import { openDb } from './db'
@@ -433,7 +433,8 @@ describe('accounts over HTTP', () => {
       baseUrl: 'https://b.example.com',
       apiKey: 'sk-b-secret',
     })
-    const [chA, chB] = (b.body.channels as { id: string }[]).map((c) => c.id)
+    const chA = a.body.channels[0].id
+    const chB = b.body.channels.find((channel: Body) => channel.name === 'image gw').id
     expect((await admin('POST', '/models', { id: 'smart', channelId: 'nope' })).body.error).toMatch(
       /渠道/,
     )
@@ -450,6 +451,7 @@ describe('accounts over HTTP', () => {
       id: 'paint',
       name: 'Paint',
       kind: 'image',
+      sort: 1,
       channelId: chB,
       callPrice: 30,
     })
@@ -502,6 +504,19 @@ describe('accounts over HTTP', () => {
     )
     const sent: Body[] = []
     const upstream: typeof fetch = async (input, init) => {
+      if (String(input).includes('prop=extracts'))
+        return Response.json({ query: { pages: { 28: { extract: 'full article passage' } } } })
+      if (String(input).includes('wikipedia.org'))
+        return Response.json({
+          query: { search: [{ title: 'test source', pageid: 28, snippet: 'test evidence' }] },
+        })
+      if (String(input).endsWith('/images/edits')) {
+        const form = init?.body as FormData
+        const reference = form.get('image[]') as Blob
+        expect(Buffer.from(await reference.arrayBuffer())).toEqual(PNG)
+        expect(form.get('prompt')).toBe('make it blue')
+        return Response.json({ data: [{ b64_json: PNG.toString('base64') }] })
+      }
       const body = JSON.parse(Buffer.from(init!.body as Uint8Array).toString()) as Body
       sent.push(body)
       if (String(input).includes('/images/'))
@@ -530,7 +545,13 @@ describe('accounts over HTTP', () => {
       inPrice: 1,
       outPrice: 1,
     })
-    await admin('POST', '/models', { id: 'paint', kind: 'image', channelId: ch, callPrice: 20 })
+    await admin('POST', '/models', {
+      id: 'paint',
+      kind: 'image',
+      channelId: ch,
+      callPrice: 20,
+      sort: 1,
+    })
     await admin('PUT', '/default-llm', { enabled: true })
 
     const a = browser()
@@ -576,12 +597,75 @@ describe('accounts over HTTP', () => {
     expect(edited.messages).toHaveLength(4)
     expect(edited.messages[2].text).toBe('edited')
 
+    const search = (term: string) => `/web/conversations?q=${encodeURIComponent(term)}`
+    for (const term of ['世界', 'HELLO', 'edited']) {
+      expect((await a('GET', search(term))).body.conversations.map((c: Body) => c.id)).toEqual([
+        conv.id,
+      ])
+    }
+    expect((await a('GET', search('edited'))).body.conversations[0].match).toEqual({
+      messageId: edited.messages[2].id,
+      excerpt: 'edited',
+    })
+    expect((await a('GET', search('%'))).body.conversations).toEqual([])
+    expect((await a('GET', search('again'))).body.conversations).toEqual([])
     // Another account sees nothing of it.
     const b = browser()
     await register(b, 'b@qq.com')
+    const replyPath = `/web/conversations/${conv.id}/replies/${edited.messages[3].id}`
+    expect((await b('GET', replyPath)).status).toBe(404)
+    expect((await b('POST', `${replyPath}/stop`)).status).toBe(404)
+    expect((await a('GET', replyPath)).body.message.id).toBe(edited.messages[3].id)
+    expect((await b('GET', search('hello'))).body.conversations).toEqual([])
     expect((await b('GET', `/web/conversations/${conv.id}`)).status).toBe(404)
     expect((await b('GET', '/web/conversations')).body.conversations).toEqual([])
     expect((await b('POST', `/web/conversations/${conv.id}/chat`, { text: 'x' })).status).toBe(404)
+
+    expect(
+      (await a('PATCH', `/web/conversations/${conv.id}`, { archived: true })).body.conversation
+        .archived,
+    ).toBe(true)
+    expect((await a('GET', search('hello'))).body.conversations[0].archived).toBe(true)
+    expect(
+      (await a('PATCH', `/web/conversations/${conv.id}`, { archived: false })).body.conversation
+        .archived,
+    ).toBe(false)
+    const sharePath = `/web/conversations/${conv.id}/share`
+    expect((await b('POST', sharePath)).status).toBe(404)
+    const token = (await a('POST', sharePath)).body.token
+    const shared = `/web/shared/${token}`
+    expect((await anon('GET', shared)).body.messages[1]).toEqual({
+      role: 'assistant',
+      text: 'hello',
+    })
+    expect((await a('DELETE', sharePath)).status).toBe(200)
+    expect((await anon('GET', shared)).status).toBe(404)
+    const canvas = `/web/conversations/${conv.id}/canvas/${got.messages[1].id}`
+    expect((await a('GET', `${canvas}?version=0`)).body.content).toBe('hello')
+    expect((await a('POST', canvas, { baseVersion: 0, content: 'first edit' })).status).toBe(201)
+    expect((await a('POST', canvas, { baseVersion: 0, content: 'stale edit' })).status).toBe(409)
+    expect((await a('GET', `${canvas}?version=1`)).body.content).toBe('first edit')
+    expect((await b('GET', canvas)).status).toBe(404)
+    const forkRequest = { sourceConversationId: conv.id, throughMessageId: got.messages[1].id }
+    expect((await b('POST', '/web/conversations', forkRequest)).status).toBe(404)
+    const fork = (await a('POST', '/web/conversations', forkRequest)).body.conversation
+    const copied = (await a('GET', `/web/conversations/${fork.id}`)).body.messages
+    expect(copied.map((m: Body) => m.text)).toEqual(['你好，世界', 'hello'])
+    expect(copied[1].id).not.toBe(got.messages[1].id)
+    expect((await a('DELETE', `/web/conversations/${fork.id}`)).status).toBe(200)
+
+    const editRequest = { sourceConversationId: conv.id, beforeUserMessageId: got.messages[0].id }
+    expect((await b('POST', '/web/conversations', editRequest)).status).toBe(404)
+    const revision = (await a('POST', '/web/conversations', editRequest)).body.conversation
+    expect((await a('GET', `/web/conversations/${revision.id}`)).body.messages).toEqual([])
+    await a('POST', `/web/conversations/${revision.id}/chat`, { text: 'first turn revised' })
+    expect((await a('GET', `/web/conversations/${revision.id}`)).body.messages[0].text).toBe(
+      'first turn revised',
+    )
+    expect((await a('GET', `/web/conversations/${conv.id}`)).body.messages[0].text).toBe(
+      '你好，世界',
+    )
+    await a('DELETE', `/web/conversations/${revision.id}`)
 
     // Uploads: images only, content must match, and a vision model gets them as data URLs.
     const bad = await a('POST', '/web/media', new Uint8Array([1, 2, 3]), {
@@ -596,8 +680,168 @@ describe('accounts over HTTP', () => {
     const last = sent.at(-1)!.messages.at(-1)
     expect(last.content[1].image_url.url).toMatch(/^data:image\/png;base64,/)
 
+    const temp = (
+      await a('POST', '/web/conversations', { temporary: true, title: 'private notebook' })
+    ).body.conversation
+    expect(temp.temporary).toBe(true)
+    expect((await a('GET', `/web/conversations/${temp.id}`)).status).toBe(200)
+    expect(
+      (await a('GET', '/web/conversations')).body.conversations.map((c: Body) => c.id),
+    ).not.toContain(temp.id)
+    expect((await a('GET', '/web/conversations?q=notebook')).body.conversations).toEqual([])
+    expect((await a('POST', `/web/conversations/${temp.id}/share`)).status).toBe(400)
+    expect((await a('POST', '/web/conversations', { sourceConversationId: temp.id })).status).toBe(
+      400,
+    )
+    await a('PATCH', '/web/preferences', {
+      enabled: true,
+      notes: 'Use concise prose',
+      remember: true,
+    })
+    expect((await b('GET', '/web/preferences')).body.notes).toBe('')
+    await a('POST', `/web/conversations/${temp.id}/chat`, {
+      text: '记住：private',
+      modelId: 'smart',
+    })
+    expect(sent.at(-1)!.messages[0].role).toBe('user')
+    await a('POST', `/web/conversations/${conv.id}/chat`, { text: 'check preferences' })
+    expect(sent.at(-1)!.messages[0].content).toBe('Use concise prose')
+    expect((await a('GET', '/web/preferences')).body.memories).toEqual([])
+    await a('POST', `/web/conversations/${conv.id}/chat`, { text: '记住：用公制单位' })
+    const memories = (await a('GET', '/web/preferences')).body.memories
+    expect(memories).toMatchObject([{ note: '用公制单位' }])
+    expect((await b('GET', '/web/preferences')).body.memories).toEqual([])
+    await a('POST', `/web/conversations/${conv.id}/chat`, { text: 'measure a desk' })
+    expect(sent.at(-1)!.messages[0].content).toContain('用公制单位')
+    await a('DELETE', `/web/memories/${memories[0].id}`)
+    expect((await a('GET', '/web/preferences')).body.memories).toEqual([])
+    const settings = { enabled: false, notes: '', remember: true }
+    const natural = { useAutomaticMemory: true, text: '我通常喜欢简洁的回答。' }
+    await a('POST', `/web/conversations/${conv.id}/chat`, natural)
+    expect((await a('GET', '/web/preferences')).body.memories).toEqual([])
+    await a('PATCH', '/web/preferences', { ...settings, autoRemember: true })
+    await a('POST', `/web/conversations/${temp.id}/chat`, natural)
+    expect((await a('GET', '/web/preferences')).body.memories).toEqual([])
+    await a('POST', `/web/conversations/${conv.id}/chat`, natural)
+    const learned = (await a('GET', '/web/preferences')).body.memories
+    expect(learned).toMatchObject([{ note: '简洁的回答', inferred: 1 }])
+    await a('POST', `/web/conversations/${conv.id}/chat`, { useAutomaticMemory: true, text: 'I prefer detailed answers.' })
+    const revised = (await a('GET', '/web/preferences')).body.memories
+    expect(revised).toMatchObject([{ note: 'detailed answers', inferred: 1 }])
+    const fresh = (await a('POST', '/web/conversations', { modelId: 'smart' })).body.conversation
+    await a('POST', `/web/conversations/${fresh.id}/chat`, { useAutomaticMemory: true, text: 'hello' })
+    expect(sent.at(-1)!.messages[0].content).toContain('detailed answers')
+    expect(sent.at(-1)!.messages[0].content).not.toContain('简洁的回答')
+    await a('DELETE', `/web/conversations/${fresh.id}`)
+    await a('PATCH', '/web/preferences', { ...settings, remember: false })
+    await a('POST', `/web/conversations/${conv.id}/chat`, { text: 'hello again' })
+    expect(sent.at(-1)!.messages[0].role).not.toBe('system')
+    await a('DELETE', `/web/memories/${revised[0].id}`)
+    expect((await a('GET', '/web/preferences')).body.memories).toEqual([])
+    await a('DELETE', '/web/preferences')
+    await a('DELETE', `/web/conversations/${temp.id}`)
+
+    const onlineReply = await a('POST', `/web/conversations/${conv.id}/chat`, {
+      text: 'verify a fact',
+      search: true,
+    })
+    expect(onlineReply.status).toBe(200)
+    const researched = (await a('GET', `/web/conversations/${conv.id}`)).body.messages.at(-1)
+    expect(researched.sources).toMatchObject([
+      {
+        title: 'test source',
+        url: 'https://en.wikipedia.org/?curid=28',
+        excerpt: 'full article passage',
+      },
+    ])
+    expect(sent.at(-1)!.messages.at(-1).content).toContain('full article passage')
+    const verifyCitation = { messageId: researched.id, url: researched.sources[0].url }
+    const verification = { text: '核对此段回答的引用依据：三个站点。', verifyCitation }
+    expect((await a('POST', `/web/conversations/${conv.id}/chat`, verification)).status).toBe(200)
+    expect(sent.at(-1)!.messages[0].content).toContain('材料不足')
+    expect(sent.at(-1)!.messages.at(-1).content).toContain('full article passage')
+    const checked = (await a('GET', `/web/conversations/${conv.id}`)).body.messages.at(-1)
+    expect(checked.sources).toEqual(researched.sources)
+    expect(
+      (
+        await a('POST', `/web/conversations/${conv.id}/chat`, {
+          ...verification,
+          verifyCitation: { ...verifyCitation, url: 'https://example.org/unrelated' },
+        })
+      ).status,
+    ).toBe(404)
+    const researchPath = `/web/conversations/${conv.id}/research`
+    expect((await b('POST', researchPath, { queries: ['quarter'] })).status).toBe(404)
+    expect((await a('POST', researchPath, { queries: ['quarter'] })).status).toBe(202)
+    await vi.waitFor(async () => {
+      expect((await a('GET', researchPath)).body.task).toMatchObject({
+        status: 'done',
+        steps: [{ query: 'quarter', sources: [{ title: 'test source' }] }],
+      })
+    })
+    const researchBranch = await a('POST', '/web/conversations', {
+      sourceConversationId: conv.id,
+      throughMessageId: researched.id,
+    })
+    const branchId = researchBranch.body.conversation.id
+    const branchAnswer = (await a('GET', `/web/conversations/${branchId}`)).body.messages.at(-1)
+    expect(branchAnswer.sources).toEqual(researched.sources)
+    const share = await a('POST', `/web/conversations/${branchId}/share`)
+    const snapshot = await anon('GET', `/web/shared/${share.body.token}`)
+    expect(snapshot.body.messages.at(-1)).toEqual({ role: 'assistant', text: researched.text })
+    expect((await a('DELETE', `/web/conversations/${branchId}`)).status).toBe(200)
+    const project = (
+      await a('POST', '/web/projects', { name: 'Launch', instructions: 'Use one paragraph' })
+    ).body
+    expect((await b('POST', '/web/conversations', { projectId: project.id })).status).toBe(404)
+    const foreign = (await b('POST', '/web/projects', { name: 'Private' })).body
+    const movePath = `/web/conversations/${conv.id}`
+    expect((await a('PATCH', movePath, { projectId: foreign.id })).status).toBe(404)
+    expect(
+      (await a('PATCH', movePath, { projectId: project.id })).body.conversation.projectId,
+    ).toBe(project.id)
+    expect((await a('PATCH', movePath, { projectId: null })).body.conversation.projectId).toBe(null)
+    const scoped = (await a('POST', '/web/conversations', { projectId: project.id })).body
+      .conversation
+    expect(
+      (
+        await a('POST', `/web/conversations/${scoped.id}/chat`, {
+          text: 'test project',
+          modelId: 'smart',
+        })
+      ).status,
+    ).toBe(200)
+    expect(sent.at(-1)!.messages[0]).toEqual({ role: 'system', content: 'Use one paragraph' })
+    const sharedDocs = `/web/projects/${project.id}/documents`
+    const sharedDoc = await a('POST', sharedDocs, { name: 'brief.txt', content: 'Project brief' })
+    expect(sharedDoc.status).toBe(201)
+    expect((await a('GET', sharedDocs)).body.documents).toEqual([sharedDoc.body])
+    expect((await b('GET', `${sharedDocs}/${sharedDoc.body.id}`)).status).toBe(404)
+    expect((await b('DELETE', `${sharedDocs}/${sharedDoc.body.id}`)).status).toBe(404)
+    expect((await a('GET', `${sharedDocs}/${sharedDoc.body.id}`)).body.content).toBe(
+      'Project brief',
+    )
+    await a('DELETE', `/web/projects/${project.id}`)
+    expect((await a('GET', `/web/conversations/${scoped.id}`)).body.conversation.projectId).toBe(
+      null,
+    )
+    await a('DELETE', `/web/conversations/${scoped.id}`)
+    const library = `/web/conversations/${conv.id}/documents`
+    const document = (await a('POST', library, { name: 'report.txt', content: 'quarterly report' }))
+      .body
+    expect((await a('GET', library)).body.documents).toEqual([document])
+    expect((await a('GET', `${library}/${document.id}`)).body.content).toBe('quarterly report')
+    expect((await b('GET', `${library}/${document.id}`)).status).toBe(404)
+    await a('DELETE', `${library}/${document.id}`)
+    expect((await a('GET', library)).body.documents).toEqual([])
+
     // Image generation runs as a job: 202 now, poll for the result, points on completion.
-    const job = await a('POST', '/web/generations', { modelId: 'paint', prompt: 'a cat', n: 1 })
+    const imageRequest = { modelId: 'paint', prompt: 'a cat', n: 1, conversationId: conv.id }
+    expect((await b('POST', '/web/generations', imageRequest)).status).toBe(404)
+    const job = await a('POST', '/web/generations', imageRequest)
+    const gallery = `/web/generations?conversationId=${conv.id}`
+    expect((await b('GET', gallery)).status).toBe(404)
+    expect((await a('GET', gallery)).body.generations[0].id).toBe(job.body.generation.id)
     expect(job.status).toBe(202)
     let gen = job.body.generation
     for (let i = 0; i < 50 && gen.status === 'running'; i++) {
@@ -606,6 +850,16 @@ describe('accounts over HTTP', () => {
     }
     expect(gen).toMatchObject({ status: 'done', points: 20 })
     expect((await a('GET', `/web/media/${gen.media[0]}`)).status).toBe(200)
+    const imageEditRequest = { modelId: 'paint', prompt: 'make it blue', referenceId: gen.media[0] }
+    expect((await b('POST', '/web/generations', imageEditRequest)).status).toBe(404)
+    const edit = await a('POST', '/web/generations', imageEditRequest)
+    expect(edit.status).toBe(202)
+    await vi.waitFor(async () => {
+      const derived = (await a('GET', `/web/generations/${edit.body.generation.id}`)).body
+        .generation
+      expect(derived.status).toBe('done')
+      expect(derived.media[0]).not.toBe(gen.media[0])
+    })
     expect((await b('DELETE', `/web/generations/${gen.id}`)).status).toBe(404)
     expect((await a('DELETE', `/web/generations/${gen.id}`)).status).toBe(200)
     expect((await a('GET', `/web/media/${gen.media[0]}`)).status).toBe(404)

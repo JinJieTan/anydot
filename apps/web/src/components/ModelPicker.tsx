@@ -57,7 +57,7 @@ export function ModelPicker({
 
   const current = models.find((m) => m.id === value)
   return (
-    <div ref={box} className="relative">
+    <div ref={box} className="relative min-w-0">
       <button
         ref={trigger}
         type="button"
@@ -72,7 +72,7 @@ export function ModelPicker({
           }
         }}
         disabled={!models.length}
-        className="flex h-8 max-w-56 items-center gap-1.5 rounded-lg px-2.5 text-sm text-fg-soft hover:bg-muted hover:text-fg disabled:opacity-50"
+        className="flex h-8 max-w-full md:max-w-56 items-center gap-1.5 rounded-lg px-2.5 text-sm text-fg-soft hover:bg-muted hover:text-fg disabled:opacity-50"
       >
         <span className="truncate">
           {current?.name ?? (models.length ? '选择模型' : '暂无模型')}
@@ -89,8 +89,8 @@ export function ModelPicker({
           aria-label="选择模型"
           onKeyDown={onListKey}
           className={clsx(
-            'absolute left-0 z-30 max-h-80 w-72 max-w-[85vw] overflow-y-auto rounded-xl border border-line bg-surface p-1 shadow-xl',
-            up ? 'bottom-full mb-1' : 'top-full mt-1',
+            'fixed inset-x-3 bottom-[max(1rem,env(safe-area-inset-bottom))] z-50 max-h-[min(20rem,48dvh)] md:absolute md:inset-x-auto md:left-0 md:w-72 md:max-w-[85vw] overflow-y-auto rounded-xl border border-line bg-surface p-1 shadow-xl',
+            up ? 'md:bottom-full md:mb-1' : 'md:bottom-auto md:top-full md:mt-1',
           )}
         >
           {models.map((m) => (

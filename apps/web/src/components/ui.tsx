@@ -1,7 +1,8 @@
 import clsx from 'clsx'
 import { Loader2, X } from 'lucide-react'
 import {
-  useEffect,
+  useLayoutEffect,
+  useRef,
   type ButtonHTMLAttributes,
   type InputHTMLAttributes,
   type ReactNode,
@@ -66,21 +67,29 @@ export function Modal({
   children: ReactNode
   wide?: boolean
 }) {
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose()
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [onClose])
+  const dialog = useRef<HTMLDialogElement>(null)
+  useLayoutEffect(() => {
+    const el = dialog.current!
+    el.showModal()
+    return () => el.close()
+  }, [])
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-end justify-center bg-black/40 p-0 sm:items-center sm:p-4"
-      onMouseDown={(e) => e.target === e.currentTarget && onClose()}
+    <dialog
+      ref={dialog}
+      aria-label={title}
+      onCancel={(event) => {
+        event.stopPropagation()
+        event.preventDefault()
+        onClose()
+      }}
+      onClick={(event) => {
+        if (event.currentTarget === event.target) onClose()
+      }}
+      className="fixed inset-0 m-0 h-dvh max-h-none w-screen max-w-none bg-transparent p-0 text-fg backdrop:bg-black/40 open:flex open:items-end open:justify-center sm:open:items-center sm:p-4"
     >
       <div
-        role="dialog"
-        aria-label={title}
         className={clsx(
-          'flex max-h-[92vh] w-full flex-col overflow-hidden rounded-t-2xl border border-line bg-surface shadow-xl sm:rounded-2xl',
+          'flex max-h-[92dvh] w-full flex-col overflow-hidden rounded-t-2xl border border-line bg-surface shadow-xl sm:rounded-2xl',
           wide ? 'sm:max-w-3xl' : 'sm:max-w-md',
         )}
       >
@@ -89,7 +98,7 @@ export function Modal({
           <button
             type="button"
             onClick={onClose}
-            className="rounded p-1 text-fg-faint hover:bg-muted hover:text-fg"
+            className="grid size-11 shrink-0 place-items-center rounded-lg text-fg-faint hover:bg-muted hover:text-fg"
             aria-label="关闭"
           >
             <X className="size-4" />
@@ -97,7 +106,7 @@ export function Modal({
         </div>
         <div className="overflow-y-auto">{children}</div>
       </div>
-    </div>
+    </dialog>
   )
 }
 
@@ -107,6 +116,7 @@ export function Toasts() {
     <div className="pointer-events-none fixed inset-x-0 top-3 z-[60] flex flex-col items-center gap-2 px-4">
       {toasts.map((t) => (
         <div
+          role={t.error ? 'alert' : 'status'}
           key={t.id}
           className={clsx(
             'rounded-lg px-3.5 py-2 text-sm shadow-lg',

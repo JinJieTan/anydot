@@ -13,7 +13,7 @@ const METHOD: Record<Method, { label: string; hint: string }> = {
 }
 
 /** The top-right button: "升级" for free accounts, the plan's name for members. */
-export function UpgradeButton() {
+export function UpgradeButton({ onOpen }: { onOpen?: () => void }) {
   const account = useApp((s) => s.account)
   const config = useApp((s) => s.config)
   const open = useApp((s) => s.setUpgradeOpen)
@@ -23,16 +23,19 @@ export function UpgradeButton() {
   return (
     <button
       type="button"
-      onClick={() => open(true)}
+      onClick={() => {
+        onOpen?.()
+        open(true)
+      }}
       className={clsx(
-        'ml-auto flex h-8 items-center gap-1.5 rounded-full px-3.5 text-sm font-medium transition-colors',
+        'ml-auto flex min-w-0 max-w-36 h-11 items-center gap-1.5 rounded-full px-3.5 text-sm font-medium transition-colors',
         e.active
           ? 'border border-line bg-surface text-fg hover:bg-muted'
           : 'bg-accent text-white hover:bg-accent-strong',
       )}
     >
       <Sparkles className="size-3.5" />
-      {e.active ? (e.plan?.name ?? '会员') : '升级'}
+      <span className="truncate">{e.active ? (e.plan?.name ?? '会员') : '升级'}</span>
     </button>
   )
 }
@@ -114,7 +117,11 @@ export function UpgradeDialog({ onClose }: { onClose: () => void }) {
               trial > 0 ? `注册赠送 ${short(trial)} 点试用` : '基础功能',
               '对话、生图按点数计费',
             ]}
-            action={<Button disabled className="w-full">{!e.active ? '当前套餐' : '免费使用'}</Button>}
+            action={
+              <Button disabled className="w-full">
+                {!e.active ? '当前套餐' : '免费使用'}
+              </Button>
+            }
           />
           {plans.map((p) => {
             const current = e.active && e.plan?.id === p.id
