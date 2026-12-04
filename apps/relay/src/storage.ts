@@ -1,4 +1,4 @@
-import { createHash, createHmac } from 'node:crypto'
+import { createHash, createHmac, randomBytes } from 'node:crypto'
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { dirname, join, resolve, sep } from 'node:path'
 import type { AccountSettings } from './account-settings'
@@ -114,6 +114,57 @@ export class S3Storage implements MediaStorage {
     const res = await this.request('DELETE', key)
     if (!res.ok && res.status !== 404) throw new Error(`存储删除失败（${res.status}）`)
   }
+}
+
+export interface S3TestStep {
+  step: 'put' | 'get' | 'delete'
+  ok: boolean
+  ms: number
+  error?: string
+}
+
+/**
+ * Writes a small file, reads it back, then deletes it, so the admin page can tell
+ * which permission (if any) is missing. Never touches existing files.
+ */
+export async function testS3(
+  cfg: { endpoint: string; bucket: string; accessKeyId: string; secretAccessKey: string },
+  fetchImpl: typeof fetch = fetch,
+): Promise<{ ok: boolean; steps: S3TestStep[] }> {
+  const s3 = new S3Storage(cfg, fetchImpl)
+  const key = `_anydot-test/${randomBytes(8).toString('hex')}.txt`
+  const body = new TextEncoder().encode(`anydot storage test ${new Date().toISOString()}`)
+  const steps: S3TestStep[] = []
+  const step = async (name: S3TestStep['step'], fn: () => Promise<void>) => {
+    const t = Date.now()
+    try {
+      await fn()
+      steps.push({ step: name, ok: true, ms: Date.now() - t })
+      return true
+    } catch (e) {
+      steps.push({ step: name, ok: false, ms: Date.now() - t, error: hintFor((e as Error).message) })
+      return false
+    }
+  }
+  if (await step('put', () => s3.put(key, body, 'text/plain'))) {
+    await step('get', async () => {
+      const got = await s3.get(key)
+      if (!got.equals(Buffer.from(body))) throw new Error('读回的内容和写入的不一致')
+    })
+    await step('delete', () => s3.delete(key))
+  }
+  return { ok: steps.length === 3 && steps.every((s) => s.ok), steps }
+}
+
+/** Adds the usual cause to R2 status codes. */
+function hintFor(msg: string): string {
+  if (/（403）/.test(msg)) return `${msg}：令牌没有这个 Bucket 的对应权限，或 Access Key / Secret 不对`
+  if (/（401）/.test(msg)) return `${msg}：Access Key 或 Secret 不对`
+  if (/（404）/.test(msg)) return `${msg}：Bucket 不存在，或 Endpoint 的账号 ID 不对`
+  if (/（400）/.test(msg)) return `${msg}：Endpoint 或 Bucket 名字格式不对`
+  if (/timeout|aborted/i.test(msg)) return `连接超时：${msg}`
+  if (/fetch failed|ENOTFOUND|ECONNREFUSED|certificate/i.test(msg)) return `连不上 Endpoint：${msg}`
+  return msg
 }
 
 /** Files are addressed by a ref, "<where>:<key>", so switching the setting never strands old files. */

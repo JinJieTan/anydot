@@ -34,6 +34,11 @@ export interface CatalogModel {
   callPrice: number
   /** Points per second of video. */
   secondPrice: number
+  /**
+   * Tokens (input first, then output) a chat request's callPrice covers; only the
+   * excess is billed at inPrice/outPrice. 0: every token is billed.
+   */
+  includedTokens: number
   enabled: boolean
   sort: number
   createdAt: number
@@ -51,6 +56,7 @@ export interface PublicModel {
   outPrice: number
   callPrice: number
   secondPrice: number
+  includedTokens: number
 }
 
 export interface Usage {
@@ -86,6 +92,7 @@ const toModel = (r: Row): CatalogModel => ({
   outPrice: r.out_price as number,
   callPrice: r.call_price as number,
   secondPrice: r.second_price as number,
+  includedTokens: (r.included_tokens as number) ?? 0,
   enabled: r.enabled === 1,
   sort: r.sort as number,
   createdAt: r.created_at as number,
@@ -98,6 +105,12 @@ function price(v: unknown, what: string): number {
   const n = Number(v ?? 0)
   if (!Number.isFinite(n) || n < 0 || n > 1e9) throw new Error(`${what}必须是不小于 0 的数字`)
   return Math.round(n * 1e6) / 1e6
+}
+
+function tokenCount(v: unknown, what: string): number {
+  const n = Number(v ?? 0)
+  if (!Number.isFinite(n) || n < 0 || n > 1e8) throw new Error(`${what}必须是不小于 0 的整数`)
+  return Math.round(n)
 }
 
 /** Channels and the models routed to them, kept in anydot.db. */
@@ -237,6 +250,10 @@ export class Catalog {
       outPrice: num('outPrice', '输出价格'),
       callPrice: num('callPrice', '单次价格'),
       secondPrice: num('secondPrice', '每秒价格'),
+      includedTokens:
+        input.includedTokens === undefined
+          ? (cur?.includedTokens ?? 0)
+          : tokenCount(input.includedTokens, '每次包含 token '),
       enabled: input.enabled === undefined ? (cur?.enabled ?? true) : !!input.enabled,
       sort:
         input.sort === undefined
@@ -255,6 +272,7 @@ export class Catalog {
       next.outPrice,
       next.callPrice,
       next.secondPrice,
+      next.includedTokens,
       next.enabled ? 1 : 0,
       next.sort,
     ] as const
@@ -263,15 +281,15 @@ export class Catalog {
         .prepare(
           `UPDATE catalog_models SET name = ?, description = ?, kind = ?, channel_id = ?, upstream_model = ?,
              vision = ?, reasoning = ?, in_price = ?, out_price = ?, call_price = ?, second_price = ?,
-             enabled = ?, sort = ? WHERE id = ?`,
+             included_tokens = ?, enabled = ?, sort = ? WHERE id = ?`,
         )
         .run(...vals, cur.id)
     } else {
       this.db
         .prepare(
           `INSERT INTO catalog_models (name, description, kind, channel_id, upstream_model, vision, reasoning,
-             in_price, out_price, call_price, second_price, enabled, sort, id, created_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+             in_price, out_price, call_price, second_price, included_tokens, enabled, sort, id, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
         .run(...vals, mid, Date.now())
     }
@@ -313,18 +331,26 @@ export class Catalog {
         outPrice: m.outPrice,
         callPrice: m.callPrice,
         secondPrice: m.secondPrice,
+        includedTokens: m.includedTokens,
       }))
   }
 }
 
 /** Points a request costs, rounded up; 0 only when the model's prices say so. */
 export function cost(
-  m: Pick<CatalogModel, 'inPrice' | 'outPrice' | 'callPrice' | 'secondPrice'>,
+  m: Pick<CatalogModel, 'inPrice' | 'outPrice' | 'callPrice' | 'secondPrice'> &
+    Partial<Pick<CatalogModel, 'includedTokens'>>,
   u: Usage,
 ): number {
+  // Each request's callPrice covers its first includedTokens tokens, input first.
+  const inTokens = u.inputTokens ?? 0
+  const outTokens = u.outputTokens ?? 0
+  const free = Math.max(0, m.includedTokens ?? 0) * (u.calls ?? 0)
+  const billedIn = Math.max(0, inTokens - free)
+  const billedOut = Math.max(0, outTokens - Math.max(0, free - inTokens))
   const raw =
-    ((u.inputTokens ?? 0) / 1000) * m.inPrice +
-    ((u.outputTokens ?? 0) / 1000) * m.outPrice +
+    (billedIn / 1000) * m.inPrice +
+    (billedOut / 1000) * m.outPrice +
     (u.calls ?? 0) * m.callPrice +
     (u.seconds ?? 0) * m.secondPrice
   return raw > 0 ? Math.ceil(raw - 1e-9) : 0

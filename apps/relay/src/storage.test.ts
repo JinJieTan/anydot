@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { ACCOUNT_DEFAULTS } from './account-settings'
-import { createStorage, S3Storage } from './storage'
+import { createStorage, S3Storage, testS3 } from './storage'
 
 describe('S3 storage', () => {
   const cfg = {
@@ -78,5 +78,49 @@ describe('storage selection', () => {
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }
+  })
+})
+
+describe('R2 connection test', () => {
+  const cfg = {
+    endpoint: 'https://acct.r2.cloudflarestorage.com',
+    bucket: 'media',
+    accessKeyId: 'AKID',
+    secretAccessKey: 'secret',
+  }
+
+  it('writes, reads back and deletes a test file', async () => {
+    const store = new Map<string, Buffer>()
+    const methods: string[] = []
+    const fake = (async (input: string, init: RequestInit) => {
+      methods.push(init.method!)
+      if (init.method === 'PUT') store.set(input, Buffer.from(init.body as Uint8Array))
+      if (init.method === 'DELETE') store.delete(input)
+      if (init.method === 'GET') {
+        const b = store.get(input)
+        return b ? new Response(new Uint8Array(b)) : new Response('', { status: 404 })
+      }
+      return new Response('', { status: 200 })
+    }) as unknown as typeof fetch
+    const r = await testS3(cfg, fake)
+    expect(r.ok).toBe(true)
+    expect(methods).toEqual(['PUT', 'GET', 'DELETE'])
+    expect(store.size).toBe(0)
+  })
+
+  it('stops after a failed write and explains 403', async () => {
+    const fake = (async () => new Response('', { status: 403 })) as unknown as typeof fetch
+    const r = await testS3(cfg, fake)
+    expect(r.ok).toBe(false)
+    expect(r.steps).toHaveLength(1)
+    expect(r.steps[0]!.error).toMatch(/权限/)
+  })
+
+  it('reports a read-only token', async () => {
+    const fake = (async (_: string, init: RequestInit) =>
+      new Response('', { status: init.method === 'PUT' ? 200 : 403 })) as unknown as typeof fetch
+    const r = await testS3(cfg, fake)
+    expect(r.ok).toBe(false)
+    expect(r.steps.map((s) => s.ok)).toEqual([true, false, false])
   })
 })

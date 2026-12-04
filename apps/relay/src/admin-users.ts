@@ -5,6 +5,7 @@ import type { Db } from './db'
 import { tx } from './db'
 import type { Mailer } from './mailer'
 import type { Payments } from './payments'
+import { testS3 } from './storage'
 import type { UsageLog } from './usage-log'
 
 export interface AdminUsersDeps {
@@ -17,6 +18,8 @@ export interface AdminUsersDeps {
   mailer: Mailer
   publicUrl: () => string
   appUrl: () => string
+  /** For tests; defaults to global fetch. */
+  fetchImpl?: typeof fetch
 }
 
 type Json = (status: number, body: unknown) => boolean
@@ -443,6 +446,30 @@ export function createAdminUsers(d: AdminUsersDeps) {
         return err(400, (e as Error).message)
       }
       return json(200, { message: `已发送到 ${to}` })
+    }
+    if (route === 'POST /media-test') {
+      // Tests what the form holds, unsaved; a blank secret means the saved one.
+      const saved = d.accountSettings.get().media
+      const pick = (k: 'endpoint' | 'bucket' | 'accessKeyId' | 'secretAccessKey') => {
+        const v = body[k]
+        return typeof v === 'string' && v.trim() ? v.trim() : saved[k]
+      }
+      const cfg = {
+        endpoint: pick('endpoint').replace(/\/+$/, ''),
+        bucket: pick('bucket'),
+        accessKeyId: pick('accessKeyId'),
+        secretAccessKey: pick('secretAccessKey'),
+      }
+      if (!/^https:\/\//.test(cfg.endpoint)) return err(400, 'Endpoint 必须是 https 地址')
+      if (!cfg.bucket || !cfg.accessKeyId || !cfg.secretAccessKey)
+        return err(400, '请先填写 Bucket、Access Key ID 和 Secret Access Key')
+      const r = await testS3(cfg, d.fetchImpl)
+      const NAMES = { put: '写入', get: '读取', delete: '删除' } as const
+      const detail = r.steps
+        .map((s) => `${NAMES[s.step]}${s.ok ? `成功（${s.ms} ms）` : `失败：${s.error}`}`)
+        .join('；')
+      if (!r.ok) return json(400, { error: detail, steps: r.steps })
+      return json(200, { message: `R2 可用：${detail}`, steps: r.steps })
     }
     if (route === 'POST /stripe-test') {
       try {

@@ -323,6 +323,8 @@ const MIGRATIONS = [
      SELECT max(rowid) FROM chat_memories WHERE category IS NOT NULL GROUP BY user_id, category
    );
    CREATE UNIQUE INDEX chat_memories_category ON chat_memories(user_id, category);`,
+  /* tokens a chat request's per-request price covers */
+  `ALTER TABLE catalog_models ADD COLUMN included_tokens INTEGER NOT NULL DEFAULT 0;`,
 ]
 
 /** Opens (or creates) anydot.db in `dataDir`; ':memory:' for tests. */

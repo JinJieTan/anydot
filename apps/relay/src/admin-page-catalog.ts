@@ -39,6 +39,7 @@ export const CATALOG_SECTIONS = /* html */ `
             <label class="field"><span>输入点数 / 1000 token（对话）</span><input name="inPrice" type="number" step="any" min="0" value="0"></label>
             <label class="field"><span>输出点数 / 1000 token（对话）</span><input name="outPrice" type="number" step="any" min="0" value="0"></label>
             <label class="field"><span>每次点数（对话每次请求；图片每张）</span><input name="callPrice" type="number" step="any" min="0" value="0"></label>
+            <label class="field"><span>每次包含 token（对话；每次点数覆盖这么多 token，超出部分按输入/输出价收费；0 = 全部按 token 收费）</span><input name="includedTokens" type="number" step="1" min="0" value="0"></label>
             <label class="field"><span>每秒点数（视频）</span><input name="secondPrice" type="number" step="any" min="0" value="0"></label>
             <label class="field"><span>排序（小的在前）</span><input name="sort" type="number" value="0"></label>
             <div class="row" style="align-self:end">
@@ -82,7 +83,7 @@ export const CATALOG_SECTIONS = /* html */ `
               <label class="field"><span>单个上传上限（MB）</span><input name="maxUploadMB" type="number" min="1" max="100"></label>
               <label class="field"><span>每人存储容量（MB）</span><input name="userQuotaMB" type="number" min="1"></label>
             </div>
-            <button class="primary">保存</button>
+            <div class="row"><button class="primary">保存</button><button type="button" id="mediaTest">测试 R2 连接</button><span class="soft">用表单里填的值写入、读取、删除一个测试文件，不会保存设置</span></div>
           </div>
         </form>
       </section>
@@ -95,7 +96,7 @@ export const CATALOG_SCRIPT = /* js */ `
   var editingModel = null
   var KINDS = { chat: '对话', image: '图片', video: '视频' }
   function priceText(m) {
-    if (m.kind === 'chat') return '输入 ' + m.inPrice + ' / 输出 ' + m.outPrice + ' 每千 token' + (m.callPrice ? ' + ' + m.callPrice + ' 每次' : '')
+    if (m.kind === 'chat') return '输入 ' + m.inPrice + ' / 输出 ' + m.outPrice + ' 每千 token' + (m.callPrice ? ' + ' + m.callPrice + ' 每次' : '') + (m.includedTokens ? '（每次含 ' + m.includedTokens + ' token）' : '')
     if (m.kind === 'image') return m.callPrice + ' 每张'
     return m.secondPrice + ' 每秒' + (m.callPrice ? ' + ' + m.callPrice + ' 每次' : '')
   }
@@ -170,6 +171,7 @@ export const CATALOG_SCRIPT = /* js */ `
     f.inPrice.value = m ? m.inPrice : 0
     f.outPrice.value = m ? m.outPrice : 0
     f.callPrice.value = m ? m.callPrice : 0
+    f.includedTokens.value = m ? m.includedTokens : 0
     f.secondPrice.value = m ? m.secondPrice : 0
     f.sort.value = m ? m.sort : 0
     f.vision.checked = m ? m.vision : false
@@ -185,7 +187,7 @@ export const CATALOG_SCRIPT = /* js */ `
     var f = e.target
     var body = { id: f.id.value, name: f.name.value, kind: f.kind.value, channelId: f.channelId.value, upstreamModel: f.upstreamModel.value,
       description: f.description.value, inPrice: f.inPrice.value, outPrice: f.outPrice.value, callPrice: f.callPrice.value,
-      secondPrice: f.secondPrice.value, sort: f.sort.value, vision: f.vision.checked, reasoning: f.reasoning.checked, enabled: f.enabled.checked }
+      includedTokens: f.includedTokens.value, secondPrice: f.secondPrice.value, sort: f.sort.value, vision: f.vision.checked, reasoning: f.reasoning.checked, enabled: f.enabled.checked }
     var req = editingModel ? call('PUT', '/models/' + encodeURIComponent(editingModel.id), body) : call('POST', '/models', body)
     req.then(function (r) { renderCatalog(r); editModel(null); toast('已保存') }).catch(fail)
   }
@@ -208,6 +210,14 @@ export const CATALOG_SCRIPT = /* js */ `
     e.preventDefault()
     var f = e.target
     saveWeb({ web: { maxConversations: f.maxConversations.value, maxMessageChars: f.maxMessageChars.value, maxImagesPerRequest: f.maxImagesPerRequest.value, maxRunningJobs: f.maxRunningJobs.value } })
+  }
+  $('mediaTest').onclick = function () {
+    var f = $('mediaForm'), b = $('mediaTest')
+    b.disabled = true
+    b.textContent = '测试中…'
+    call('POST', '/media-test', { endpoint: f.endpoint.value, bucket: f.bucket.value, accessKeyId: f.accessKeyId.value, secretAccessKey: f.secretAccessKey.value })
+      .then(function (r) { toast(r.message) }).catch(fail)
+      .then(function () { b.disabled = false; b.textContent = '测试 R2 连接' })
   }
   $('mediaForm').onsubmit = function (e) {
     e.preventDefault()
