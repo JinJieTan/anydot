@@ -40,6 +40,13 @@ const hmac = (key: string | Buffer, data: string) => createHmac('sha256', key).u
 const enc = (s: string) =>
   encodeURIComponent(s).replace(/[!'()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`)
 
+/** "403 SignatureDoesNotMatch" from an S3 error response, or just the status. */
+async function failure(res: Response): Promise<string> {
+  const text = await res.text().catch(() => '')
+  const code = /<Code>([^<]{1,80})<\/Code>/.exec(text)?.[1]
+  return code ? `${res.status} ${code}` : String(res.status)
+}
+
 /** S3 path-style requests signed with AWS Signature V4 (region "auto", as R2 wants). */
 export class S3Storage implements MediaStorage {
   constructor(
@@ -73,7 +80,7 @@ export class S3Storage implements MediaStorage {
       method,
       path,
       '',
-      ...names.map((n) => `${n}:${headers[n]}\n`),
+      names.map((n) => `${n}:${headers[n]}\n`).join(''),
       names.join(';'),
       payloadHash,
     ].join('\n')
@@ -101,18 +108,18 @@ export class S3Storage implements MediaStorage {
 
   async put(key: string, data: Uint8Array, mime: string) {
     const res = await this.request('PUT', key, data, mime)
-    if (!res.ok) throw new Error(`存储写入失败（${res.status}）`)
+    if (!res.ok) throw new Error(`存储写入失败（${await failure(res)}）`)
   }
 
   async get(key: string) {
     const res = await this.request('GET', key)
-    if (!res.ok) throw new Error(`存储读取失败（${res.status}）`)
+    if (!res.ok) throw new Error(`存储读取失败（${await failure(res)}）`)
     return Buffer.from(await res.arrayBuffer())
   }
 
   async delete(key: string) {
     const res = await this.request('DELETE', key)
-    if (!res.ok && res.status !== 404) throw new Error(`存储删除失败（${res.status}）`)
+    if (!res.ok && res.status !== 404) throw new Error(`存储删除失败（${await failure(res)}）`)
   }
 }
 
@@ -158,10 +165,14 @@ export async function testS3(
 
 /** Adds the usual cause to R2 status codes. */
 function hintFor(msg: string): string {
-  if (/（403）/.test(msg)) return `${msg}：令牌没有这个 Bucket 的对应权限，或 Access Key / Secret 不对`
-  if (/（401）/.test(msg)) return `${msg}：Access Key 或 Secret 不对`
-  if (/（404）/.test(msg)) return `${msg}：Bucket 不存在，或 Endpoint 的账号 ID 不对`
-  if (/（400）/.test(msg)) return `${msg}：Endpoint 或 Bucket 名字格式不对`
+  if (/SignatureDoesNotMatch/.test(msg)) return `${msg}：Secret Access Key 不对，或和 Access Key ID 不是同一个令牌的`
+  if (/InvalidAccessKeyId/.test(msg)) return `${msg}：Access Key ID 不对，或令牌已被删除`
+  if (/RequestTimeTooSkewed/.test(msg)) return `${msg}：服务器时间和真实时间相差太多`
+  if (/NoSuchBucket/.test(msg)) return `${msg}：Bucket 不存在，或 Endpoint 的账号 ID 不对`
+  if (/（403\b/.test(msg)) return `${msg}：令牌没有这个 Bucket 的对应权限，或 Access Key / Secret 不对`
+  if (/（401\b/.test(msg)) return `${msg}：Access Key 或 Secret 不对`
+  if (/（404\b/.test(msg)) return `${msg}：Bucket 不存在，或 Endpoint 的账号 ID 不对`
+  if (/（400\b/.test(msg)) return `${msg}：Endpoint 或 Bucket 名字格式不对`
   if (/timeout|aborted/i.test(msg)) return `连接超时：${msg}`
   if (/fetch failed|ENOTFOUND|ECONNREFUSED|certificate/i.test(msg)) return `连不上 Endpoint：${msg}`
   return msg

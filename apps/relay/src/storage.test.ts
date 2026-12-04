@@ -124,3 +124,40 @@ describe('R2 connection test', () => {
     expect(r.steps.map((s) => s.ok)).toEqual([true, false, false])
   })
 })
+
+describe('SigV4 canonical request', () => {
+  it('puts the canonical headers in one block, one blank line before the signed list', () => {
+    const s3 = new S3Storage(
+      { endpoint: 'https://acct.r2.cloudflarestorage.com', bucket: 'media', accessKeyId: 'AKID', secretAccessKey: 'secret' },
+      fetch,
+      () => new Date('2026-12-02T10:20:30.000Z'),
+    )
+    const { canonical } = s3.sign('GET', '1/a.png', '')
+    const empty = 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855'
+    expect(canonical).toBe(
+      [
+        'GET',
+        '/media/1/a.png',
+        '',
+        'host:acct.r2.cloudflarestorage.com',
+        `x-amz-content-sha256:${empty}`,
+        'x-amz-date:20261202T102030Z',
+        '',
+        'host;x-amz-content-sha256;x-amz-date',
+        empty,
+      ].join('\n'),
+    )
+  })
+
+  it('shows the S3 error code', async () => {
+    const fake = (async () =>
+      new Response('<?xml version="1.0"?><Error><Code>SignatureDoesNotMatch</Code></Error>', {
+        status: 403,
+      })) as unknown as typeof fetch
+    const r = await testS3(
+      { endpoint: 'https://acct.r2.cloudflarestorage.com', bucket: 'media', accessKeyId: 'AKID', secretAccessKey: 'secret' },
+      fake,
+    )
+    expect(r.steps[0]!.error).toMatch(/403 SignatureDoesNotMatch.*Secret/)
+  })
+})
